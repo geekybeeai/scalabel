@@ -1837,6 +1837,12 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       case "wrong-line":
         alert(Severity.WARNING, "Pick the second point on the same outline.")
         break
+      case "wrong-viewer":
+        alert(
+          Severity.WARNING,
+          "Finish the cut in the viewer where you picked the first point, or press Esc to cancel."
+        )
+        break
       case "stale":
         alert(Severity.WARNING, "The outline changed. Pick the first point again.")
         break

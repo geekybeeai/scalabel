@@ -22,16 +22,24 @@ import { initializeTestingObjects } from "./util"
  * @param labelType label type name
  * @param category category indices (defaults to none)
  * @param closed whether the polyline is a closed outline
+ * @param types vertex types, defaulting to straight anchors
  */
 function seedLine(
   labelId: string,
   vertices: number[][],
   labelType: string = LabelTypeName.POLYLINE_2D,
   category: number[] = [],
-  closed?: boolean
+  closed?: boolean,
+  types: string = ""
 ): void {
-  const shapes = vertices.map(([x, y]) =>
-    makePathPoint2D({ x, y, pointType: PathPointType.LINE, label: [labelId] })
+  const shapes = vertices.map(([x, y], index) =>
+    makePathPoint2D({
+      x,
+      y,
+      pointType:
+        types[index] === "C" ? PathPointType.CURVE : PathPointType.LINE,
+      label: [labelId]
+    })
   )
   const label = makeLabel(
     {
@@ -79,6 +87,74 @@ test("divides the implicit closing edge without opening the outline", () => {
 
 describe("performCut", () => {
   afterEach(() => setCutMode(false))
+
+  test("opens a closed outline at its first anchor between two curves", () => {
+    initializeTestingObjects()
+    drawHistory.reset()
+    setCutMode(true)
+    const vertices = [
+      [0, 0],
+      [0, -25],
+      [100, -25],
+      [100, 0],
+      [100, 25],
+      [0, 25]
+    ]
+    seedLine("median", vertices, LabelTypeName.POLYLINE_2D, [1], true, "LCCLCC")
+
+    expect(performCut({ x: 0, y: 0 }, 8, 8)).toBe("first-picked")
+    expect(confirmClosedCut()).toBe("cut")
+    const { config, items } = getState().task
+    const [exported] = convertLabelsToExport(
+      items[0].labels,
+      items[0].shapes,
+      config
+    )
+    expect(exported.poly2d).toEqual([
+      { vertices: [...vertices, vertices[0]], types: "LCCLCCL", closed: false }
+    ])
+  })
+
+  test("distinguishes an empty click, another line, and another viewer while a cut is pending", () => {
+    initializeTestingObjects()
+    drawHistory.reset()
+    setCutMode(true)
+    seedLine(
+      "median",
+      [
+        [0, 0],
+        [100, 0],
+        [100, 40],
+        [0, 40]
+      ],
+      LabelTypeName.POLYLINE_2D,
+      [1],
+      true
+    )
+    seedLine(
+      "other",
+      [
+        [200, 0],
+        [200, 100],
+        [300, 100],
+        [300, 0]
+      ],
+      LabelTypeName.POLYLINE_2D,
+      [2],
+      false,
+      "LCCL"
+    )
+
+    expect(performCut({ x: 50, y: 0 }, 5, 8, undefined, 1)).toBe("first-picked")
+    expect(performCut({ x: 50, y: 40 }, 5, 8, undefined, 2)).toBe(
+      "wrong-viewer"
+    )
+    expect(performCut({ x: 50, y: 80 }, 5, 8, undefined, 1)).toBe("miss")
+    expect(performCut({ x: 250, y: 75 }, 5, 8, undefined, 1)).toBe("wrong-line")
+    expect(performCut({ x: 50, y: 40 }, 5, 8, undefined, 1)).toBe("cut")
+    expect(getState().task.items[0].labels.other.shapes).toHaveLength(4)
+    expect(Object.keys(getState().task.items[0].labels)).toHaveLength(3)
+  })
 
   test("accepts distinct cuts on opposite sides of a narrow median", () => {
     initializeTestingObjects()

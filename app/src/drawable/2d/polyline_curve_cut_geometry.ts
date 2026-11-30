@@ -208,7 +208,8 @@ export function findCurveCutSite(
     const b = points[(i + 1) % points.length]
     if (
       a.pointType !== PathPointType.LINE ||
-      b.pointType !== PathPointType.LINE
+      b.pointType !== PathPointType.LINE ||
+      (a.x === b.x && a.y === b.y)
     ) {
       continue
     }

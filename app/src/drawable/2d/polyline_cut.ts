@@ -41,6 +41,7 @@ export type PolylineCutResult =
   | CutResult
   | "first-picked"
   | "wrong-line"
+  | "wrong-viewer"
   | "stale"
 
 type Candidate =
@@ -152,28 +153,30 @@ export function performCut(
   const pending = getClosedCutPick()
   if (pending !== null) {
     if (pending.viewerId !== viewerId) {
-      return "miss"
+      return "wrong-viewer"
     }
     if (!stillCuttable(state, pending, visibility)) {
       setClosedCutPick(null)
       return "stale"
     }
     const result = findCurveCutSite(pending.openedPoints, click, radius, 0)
-    if (result.kind !== "site") {
-      return result.kind === "miss" ? "wrong-line" : result.kind
+    if (result.kind === "near-endpoint") {
+      return result.kind
     }
-    // Snap to anchors on the picked span. A point on the opposite side of
-    // a narrow outline can be close on screen and still split the path.
-    const { first, second } = buildCurveCutHalves(
-      pending.openedPoints,
-      result.site,
-      snapRadius
-    )
-    if (first.length < 2 || second.length < 2) {
-      return "near-endpoint"
+    if (result.kind === "site") {
+      // Snap to anchors on the picked span. A point on the opposite side of
+      // a narrow outline can be close on screen and still split the path.
+      const { first, second } = buildCurveCutHalves(
+        pending.openedPoints,
+        result.site,
+        snapRadius
+      )
+      if (first.length < 2 || second.length < 2) {
+        return "near-endpoint"
+      }
+      setClosedCutPick(null)
+      return commitCut(pending.itemIndex, pending.labelId, first, second)
     }
-    setClosedCutPick(null)
-    return commitCut(pending.itemIndex, pending.labelId, first, second)
   }
   if (state.task.config.tracking) {
     return "miss"
@@ -198,11 +201,19 @@ export function performCut(
     ) {
       continue
     }
-    if (!isVisible(label, visibility)) {
+    if (labelId === pending?.labelId || !isVisible(label, visibility)) {
       continue
     }
     const points = storedPoints(state, itemIndex, labelId)
     if (points.length < 2) {
+      continue
+    }
+    const isPolygon = label.type === LabelTypeName.POLYGON_2D
+    if (pending !== null) {
+      const closed = isPolygon || label.closed === true
+      if (findCurveCutSite(points, click, radius, 0, closed).kind !== "miss") {
+        return "wrong-line"
+      }
       continue
     }
     if (label.type === LabelTypeName.POLYLINE_2D && label.closed === true) {
@@ -216,7 +227,6 @@ export function performCut(
       }
       continue
     }
-    const isPolygon = label.type === LabelTypeName.POLYGON_2D
     const scanPoints = isPolygon ? [...points, points[0]] : points
     const result = findCutSite(scanPoints, click, radius, snapRadius)
     if (result.kind === "miss") {

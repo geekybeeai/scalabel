@@ -25,12 +25,12 @@ export function isCutMode(): boolean {
 }
 
 /**
- * Arm or disarm the cut tool. Notifies listeners only on an actual change.
+ * Arm or disarm the cut tool and clear any pending pick.
  *
  * @param on whether the tool should be armed
  */
 export function setCutMode(on: boolean): void {
-  if (cutMode === on && (on || closedCutPick === null)) {
+  if (cutMode === on && closedCutPick === null) {
     return
   }
   cutMode = on
