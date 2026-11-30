@@ -15,6 +15,7 @@ import * as path from "./path"
 import { RedisCache } from "./redis_cache"
 import { Storage } from "./storage"
 import {
+  addBasemapLineCategories,
   getPolicy,
   makeUserData,
   makeUserMetadata,
@@ -140,6 +141,10 @@ export class ProjectStore {
         state = await this.loadStateFromTask(taskKey)
       }
     }
+
+    if (state?.task !== undefined) {
+      addBasemapLineCategories(state.task.config)
+    }
     return state
   }
 
@@ -185,6 +190,7 @@ export class ProjectStore {
     const key = path.getProjectKey(projectName)
     const fields = await this.storage.load(key)
     const loadedProject = safeParseJSON(fields) as Project
+    addBasemapLineCategories(loadedProject.config)
     return loadedProject
   }
 
@@ -200,6 +206,7 @@ export class ProjectStore {
     }
     const fields = await this.storage.load(key)
     const loadedProject = safeParseJSON(fields) as Project
+    addBasemapLineCategories(loadedProject.config)
     return loadedProject
   }
 
