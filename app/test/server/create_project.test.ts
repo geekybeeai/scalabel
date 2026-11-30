@@ -2,9 +2,16 @@ import * as fs from "fs-extra"
 
 import { createProject, createTasks } from "../../src/server/create_project"
 import { serverConfig } from "../../src/server/defaults"
-import { convertStateToExport } from "../../src/server/export"
+import {
+  convertLabelsToExport,
+  convertStateToExport
+} from "../../src/server/export"
 import { FileStorage } from "../../src/server/file_storage"
-import { getTestDir } from "../../src/server/path"
+import {
+  getProjectInfoKey,
+  getProjectKey,
+  getTestDir
+} from "../../src/server/path"
 import { ProjectStore } from "../../src/server/project_store"
 import { RedisCache } from "../../src/server/redis_cache"
 import { RedisClient } from "../../src/server/redis_client"
@@ -90,6 +97,74 @@ describe("test project.json creation", () => {
     ).task
     expect(config.categories).toEqual(expected)
     expect(config.treeCategories.map(({ name }) => name)).toEqual(expected)
+  })
+
+  test("legacy Basemap project loads and saves all striping categories when adding tasks", async () => {
+    const projectName = "legacy_basemap_lanes"
+    const original = [
+      "center_turn_lane",
+      "continuous_white_line",
+      "curb_road_edge",
+      "dashed_white_line",
+      "double_yellow_line",
+      "without_curb_road_edge"
+    ]
+    const striping = ["bike_lane_line", "cat_track_line", "elephant_track_line"]
+    const expected = [...original, ...striping]
+    const treeCategories = original.map((name) => ({ name }))
+    const project = await createProject(
+      { ...sampleFormImage, projectName, labelType: "polyline2d" },
+      { ...sampleFormFileData, categories: treeCategories, items: [] }
+    )
+    project.config.categories = original
+    project.config.treeCategories = treeCategories
+    await projectStore.saveProject(project)
+
+    const loaded = await projectStore.loadProject(projectName)
+    expect(loaded.config.categories).toEqual(expected)
+    expect(loaded.config.treeCategories.map(({ name }) => name)).toEqual(
+      expected
+    )
+    const info = await projectStore.loadProjectInfo(projectName)
+    expect(info.config.categories).toEqual(expected)
+    expect(info.config.treeCategories.map(({ name }) => name)).toEqual(expected)
+
+    loaded.items.push({
+      name: "additional_frame.png",
+      url: "additional_frame.png",
+      labels: striping.map((category, index) => ({
+        id: String(index),
+        category,
+        attributes: {},
+        manualShape: true,
+        box2d: null,
+        box3d: null,
+        poly2d: [
+          {
+            vertices: [
+              [0, index],
+              [20, index]
+            ],
+            types: "LL",
+            closed: false
+          }
+        ]
+      }))
+    })
+    await projectStore.saveProject(loaded)
+    const [task] = await createTasks(loaded, undefined, 0, 0, true)
+    const [item] = task.items
+    const labels = convertLabelsToExport(item.labels, item.shapes, task.config)
+    expect(labels.map(({ category }) => category)).toEqual(striping)
+
+    for (const key of [
+      getProjectKey(projectName),
+      getProjectInfoKey(projectName)
+    ]) {
+      const rawProject = await projectStore.getStorage().load(key)
+      const saved = JSON.parse(rawProject) as Project
+      expect(saved.config.categories).toEqual(expected)
+    }
   })
 
   test("image project creation", async () => {

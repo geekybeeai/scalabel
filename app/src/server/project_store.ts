@@ -190,6 +190,7 @@ export class ProjectStore {
     const key = path.getProjectKey(projectName)
     const fields = await this.storage.load(key)
     const loadedProject = safeParseJSON(fields) as Project
+    addBasemapLineCategories(loadedProject.config)
     return loadedProject
   }
 
@@ -205,6 +206,7 @@ export class ProjectStore {
     }
     const fields = await this.storage.load(key)
     const loadedProject = safeParseJSON(fields) as Project
+    addBasemapLineCategories(loadedProject.config)
     return loadedProject
   }
 

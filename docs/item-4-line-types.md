@@ -13,7 +13,7 @@ Scalabel supports three manual line categories in standalone lane projects and i
 - `CATEGORY_NAME_COLOR_MAP` supplies the sidebar swatches and canvas stroke colours. [app/src/drawable/util.ts](../app/src/drawable/util.ts)
 - `CATEGORY_DISPLAY_NAME` supplies the sidebar labels while the annotation JSON uses the saved category IDs in the table. [app/src/components/toolbar_category.tsx](../app/src/components/toolbar_category.tsx)
 - `addBasemapLineCategories` recognizes `polyline2d` projects containing the six Basemap categories. It appends missing IDs to both the flat category list and the category tree, preserving existing category indices and skipping duplicates. [app/src/server/util.ts](../app/src/server/util.ts)
-- Project creation applies the helper before annotations are imported. `ProjectStore.loadState` applies it to existing projects after loading the task or saved state. Both paths serve standalone and embedded lane editors. [app/src/server/create_project.ts](../app/src/server/create_project.ts) · [app/src/server/project_store.ts](../app/src/server/project_store.ts)
+- Project creation and project loading apply the helper before annotations are imported. Existing projects also get the categories in dashboard metadata and persist them when the project is saved. `ProjectStore.loadState` upgrades older task states for standalone and embedded lane editors. [app/src/server/create_project.ts](../app/src/server/create_project.ts) · [app/src/server/project_store.ts](../app/src/server/project_store.ts)
 - Run `npm run build` in the Scalabel repo. Use the full `app/dist` output for TMI so the server and editor bundles ship together.
 
 ## Basemap AI follow-up
