@@ -296,9 +296,16 @@ export class Label2DHandler {
 
     this._pressedKey.add(e.key)
 
-    // Propagate the key-down event only when exactly one key is pressed.
-    // Otherwise, pressing `Ctrl + D` will delete the active label.
-    if (this._pressedKey.size === 1) {
+    // Use the modifiers on Enter itself so a missed keyup cannot strand a
+    // drawing. Keep the single-key check for other shortcuts such as D.
+    const enterDuringDrawing =
+      e.key === Key.ENTER &&
+      !this._state.session.trackLinking &&
+      this._labelList.isDrawingInProgress()
+    const forwardKey = enterDuringDrawing
+      ? !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+      : this._pressedKey.size === 1
+    if (forwardKey) {
       for (const sl of this._labelList.selectedLabels) {
         if (sl.onKeyDown(e.key)) {
           continue
@@ -457,14 +464,9 @@ export class Label2DHandler {
     }
   }
 
-  /**
-   * Handling function for canvas visibility change
-   *
-   * @param _isVisible
-   */
+  /** Drop remembered keys when the window's focus or visibility changes. */
   public onVisibilityChange(): void {
-    this._pressedKey.delete(Key.META)
-    this._pressedKey.delete(Key.CONTROL)
+    this._pressedKey.clear()
   }
 
   /** returns whether selectedLabels is empty */

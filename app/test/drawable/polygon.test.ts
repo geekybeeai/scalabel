@@ -2,6 +2,8 @@ import _ from "lodash"
 
 import * as action from "../../src/action/common"
 import Session, { dispatch, getState } from "../../src/common/session"
+import { Key } from "../../src/const/common"
+import { Label2DHandler } from "../../src/drawable/2d/label2d_handler"
 import { getNumLabels, getShapes } from "../../src/functional/state_util"
 import { Size2D } from "../../src/math/size2d"
 import { Vector2D } from "../../src/math/vector2d"
@@ -865,6 +867,73 @@ test("2d polyline creating", () => {
   points = getShapes(state, 0, labelIds[1]) as PathPoint2DType[]
   expect(points.length).toEqual(3)
   expect(points[0]).toMatchObject({ x: 500, y: 500, pointType: "line" })
+})
+
+describe("finishing a new polyline with Enter", () => {
+  const vertices = [
+    [10, 10],
+    [100, 100],
+    [200, 100]
+  ]
+  let handler: Label2DHandler
+
+  beforeEach(() => {
+    const [initializedHandler] = initializeTestingObjects()
+    handler = initializedHandler
+    dispatch(action.changeSelect({ labelType: 3 }))
+    const canvasSize = new Size2D(1000, 1000)
+    for (const [x, y] of vertices) {
+      mouseMoveClick(handler, x, y, canvasSize, -1, 0)
+    }
+    expect(Session.label2dList.isDrawingInProgress()).toBe(true)
+  })
+
+  /**
+   * Check that the drawing committed exactly once.
+   *
+   * @param expectedVertices the original-image coordinates
+   */
+  function expectFinishedLine(expectedVertices: number[][]): void {
+    const state = getState()
+    const ids = Object.keys(state.task.items[0].labels)
+    expect(ids).toHaveLength(1)
+    const points = getShapes(state, 0, ids[0]) as PathPoint2DType[]
+    expect(points.map(({ x, y }) => [x, y])).toEqual(expectedVertices)
+    expect(Session.label2dList.isDrawingInProgress()).toBe(false)
+  }
+
+  test("bare Enter finishes after a missed key release", () => {
+    keyDown(handler, "q")
+    keyClick(handler, Key.ENTER)
+
+    expectFinishedLine(vertices)
+  })
+
+  test("losing focus lets subsequent keys reach the unfinished line", () => {
+    keyDown(handler, "q")
+    const onKeyDown = jest.spyOn(
+      Session.label2dList.selectedLabels[0],
+      "onKeyDown"
+    )
+    window.dispatchEvent(new Event("blur"))
+    keyClick(handler, "j")
+
+    expect(onKeyDown).toHaveBeenCalledWith("j")
+    keyClick(handler, Key.ENTER)
+    expectFinishedLine(vertices)
+  })
+
+  test("modifier flags on Enter keep the drawing in progress", () => {
+    handler.onKeyDown(
+      new KeyboardEvent("keydown", { key: Key.ENTER, ctrlKey: true })
+    )
+    keyUp(handler, Key.ENTER)
+    expect(getNumLabels(getState(), 0)).toBe(0)
+    expect(Session.label2dList.isDrawingInProgress()).toBe(true)
+
+    keyClick(handler, Key.ENTER)
+    expectFinishedLine(vertices)
+  })
 })
 
 test("2d polylines drag vertices, midpoints and edges", () => {
