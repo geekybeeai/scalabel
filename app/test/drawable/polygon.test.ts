@@ -869,7 +869,7 @@ test("2d polyline creating", () => {
   expect(points[0]).toMatchObject({ x: 500, y: 500, pointType: "line" })
 })
 
-describe("finishing a new polyline with Enter", () => {
+describe("keyboard input on an unfinished polyline", () => {
   const vertices = [
     [10, 10],
     [100, 100],
@@ -886,6 +886,11 @@ describe("finishing a new polyline with Enter", () => {
       mouseMoveClick(handler, x, y, canvasSize, -1, 0)
     }
     expect(Session.label2dList.isDrawingInProgress()).toBe(true)
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+    Session.label2dList.cancelDrawing()
   })
 
   /**
@@ -909,16 +914,54 @@ describe("finishing a new polyline with Enter", () => {
     expectFinishedLine(vertices)
   })
 
+  test.each([
+    ["Q", "q", "KeyQ"],
+    ["?", "/", "Slash"],
+    ["Q", "q", ""]
+  ])(
+    "D still removes a vertex after releasing %s as %s (code %p)",
+    (pressed, released, code) => {
+      keyDown(handler, Key.SHIFT)
+      handler.onKeyDown(
+        new KeyboardEvent("keydown", { key: pressed, code, shiftKey: true })
+      )
+      keyUp(handler, Key.SHIFT)
+      handler.onKeyUp(new KeyboardEvent("keyup", { key: released, code }))
+
+      const drawing = Session.label2dList.selectedLabels[0]
+      keyClick(handler, Key.D_LOW)
+      expect(drawing.shapes()).toMatchObject([
+        { x: 10, y: 10 },
+        { x: 100, y: 100 }
+      ])
+    }
+  )
+
   test("losing focus lets subsequent keys reach the unfinished line", () => {
     keyDown(handler, "q")
     const onKeyDown = jest.spyOn(
       Session.label2dList.selectedLabels[0],
       "onKeyDown"
     )
-    window.dispatchEvent(new Event("blur"))
+    handler.onVisibilityChange(false)
     keyClick(handler, "j")
 
     expect(onKeyDown).toHaveBeenCalledWith("j")
+    keyClick(handler, Key.ENTER)
+    expectFinishedLine(vertices)
+  })
+
+  test("regaining focus preserves the held Ctrl modifier", () => {
+    keyDown(handler, Key.CONTROL)
+    handler.onVisibilityChange(true)
+    const onKeyDown = jest.spyOn(
+      Session.label2dList.selectedLabels[0],
+      "onKeyDown"
+    )
+    keyClick(handler, Key.D_LOW)
+
+    expect(onKeyDown).not.toHaveBeenCalled()
+    keyUp(handler, Key.CONTROL)
     keyClick(handler, Key.ENTER)
     expectFinishedLine(vertices)
   })
