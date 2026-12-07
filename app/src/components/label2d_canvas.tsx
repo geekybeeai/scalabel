@@ -1569,7 +1569,7 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     // laptop palm rejection blocks trackpad taps while a key is held, so the
     // C/D click gestures must work sequentially too. See
     // common/keyboard_state.ts.
-    recordKeyDown(e.key)
+    recordKeyDown(e.key, e.code)
     if (!e.ctrlKey && !e.metaKey) {
       armKey(e.key, Date.now())
     }
@@ -2317,21 +2317,20 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
    * @param {KeyboardEvent} e - event
    */
   public onKeyUp(e: KeyboardEvent): void {
-    // Keep the module-level key record faithful to the physical keyboard even
-    // when frozen (the matching keydown was recorded before the freeze check).
-    recordKeyUp(e.key)
+    // A press recorded before reconnection can be released during the freeze.
+    const { key, code } = e
+    recordKeyUp(key, code)
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+    delete this._keyDownMap[key]
+    this._labelHandler.onKeyUp(e)
     if (this.checkFreeze()) {
       return
     }
 
-    const key = e.key
-    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-    delete this._keyDownMap[key]
     if (key === Key.CONTROL || key === Key.META) {
       // Control or command
       this.setDefaultCursor()
     }
-    this._labelHandler.onKeyUp(e)
     this._labelList.onDrawableUpdate()
   }
 
