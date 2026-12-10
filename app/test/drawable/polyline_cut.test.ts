@@ -387,7 +387,131 @@ describe("performCut", () => {
     expect(Object.keys(getState().task.items[0].labels)).toHaveLength(1)
   })
 
-  test("returns curve when the nearest span is bezier", () => {
+  test("cuts an open line on a curved part, both halves keeping the curve", () => {
+    initializeTestingObjects()
+    drawHistory.reset()
+    seedLine(
+      "curvy",
+      [
+        [-100, 0],
+        [0, 0],
+        [30, 30],
+        [70, 30],
+        [100, 0],
+        [200, 0]
+      ],
+      LabelTypeName.POLYLINE_2D,
+      [],
+      false,
+      "LLCCLL"
+    )
+    // The drawn curve's middle (t = 0.5) is (50, 22.5).
+    expect(performCut({ x: 50, y: 25 }, 20, 8)).toBe("cut")
+    const state = getState()
+    const ids = Object.keys(state.task.items[0].labels)
+    expect(ids).toHaveLength(2)
+    const newId = ids.filter((id) => id !== "curvy")[0]
+    const a = getShapes(state, 0, "curvy") as PathPoint2DType[]
+    const b = getShapes(state, 0, newId) as PathPoint2DType[]
+    expect(a.map((p) => p.pointType)).toEqual([
+      "line",
+      "line",
+      "bezier",
+      "bezier",
+      "line"
+    ])
+    expect(b.map((p) => p.pointType)).toEqual([
+      "line",
+      "bezier",
+      "bezier",
+      "line",
+      "line"
+    ])
+    // De Casteljau at t = 0.5: the halves meet on the curve and its control
+    // points are halved, so the two pieces trace the original curve.
+    expect([a[4].x, a[4].y]).toEqual([50, 22.5])
+    expect([b[0].x, b[0].y]).toEqual([50, 22.5])
+    expect(a.map((p) => [p.x, p.y])).toEqual([
+      [-100, 0],
+      [0, 0],
+      [15, 15],
+      [32.5, 22.5],
+      [50, 22.5]
+    ])
+    expect(b.map((p) => [p.x, p.y])).toEqual([
+      [50, 22.5],
+      [67.5, 22.5],
+      [85, 15],
+      [100, 0],
+      [200, 0]
+    ])
+    expect(state.task.items[0].labels[newId].manual).toBe(true)
+    // One undo restores the single uncut line.
+    expect(drawHistory.undo()).toBe(true)
+    expect(Object.keys(getState().task.items[0].labels)).toEqual(["curvy"])
+    expect(getShapes(getState(), 0, "curvy")).toHaveLength(6)
+  })
+
+  test("still cuts a straight part of a line that has curves the same way", () => {
+    initializeTestingObjects()
+    drawHistory.reset()
+    seedLine(
+      "curvy",
+      [
+        [-100, 0],
+        [0, 0],
+        [30, 30],
+        [70, 30],
+        [100, 0],
+        [200, 0]
+      ],
+      LabelTypeName.POLYLINE_2D,
+      [],
+      false,
+      "LLCCLL"
+    )
+    expect(performCut({ x: 150, y: 2 }, 20, 8)).toBe("cut")
+    const state = getState()
+    const newId = Object.keys(state.task.items[0].labels).filter(
+      (id) => id !== "curvy"
+    )[0]
+    const a = getShapes(state, 0, "curvy") as PathPoint2DType[]
+    const b = getShapes(state, 0, newId) as PathPoint2DType[]
+    expect(a.map((p) => [p.x, p.y])).toEqual([
+      [-100, 0],
+      [0, 0],
+      [30, 30],
+      [70, 30],
+      [100, 0],
+      [150, 0]
+    ])
+    expect(b.map((p) => [p.x, p.y])).toEqual([
+      [150, 0],
+      [200, 0]
+    ])
+  })
+
+  test("refuses a curve cut on top of the line's end", () => {
+    initializeTestingObjects()
+    drawHistory.reset()
+    seedLine(
+      "curvy",
+      [
+        [0, 0],
+        [30, 30],
+        [70, 30],
+        [100, 0]
+      ],
+      LabelTypeName.POLYLINE_2D,
+      [],
+      false,
+      "LCCL"
+    )
+    expect(performCut({ x: 3, y: 4 }, 20, 8)).toBe("near-endpoint")
+    expect(Object.keys(getState().task.items[0].labels)).toHaveLength(1)
+  })
+
+  test("returns miss beside a curve's control points but away from the drawn curve", () => {
     initializeTestingObjects()
     drawHistory.reset()
     const shapes = [
@@ -399,13 +523,13 @@ describe("performCut", () => {
       }),
       makePathPoint2D({
         x: 30,
-        y: 10,
+        y: 90,
         pointType: PathPointType.CURVE,
         label: ["curvy"]
       }),
       makePathPoint2D({
-        x: 60,
-        y: 10,
+        x: 70,
+        y: 90,
         pointType: PathPointType.CURVE,
         label: ["curvy"]
       }),
@@ -426,7 +550,7 @@ describe("performCut", () => {
       false
     )
     Session.dispatch(action.addLabel(0, label, shapes))
-    expect(performCut({ x: 45, y: 12 }, 20, 8)).toBe("curve")
+    expect(performCut({ x: 50, y: 95 }, 20, 8)).toBe("miss")
     expect(Object.keys(getState().task.items[0].labels)).toHaveLength(1)
   })
 

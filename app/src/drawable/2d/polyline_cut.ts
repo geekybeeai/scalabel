@@ -52,6 +52,14 @@ type Candidate =
       points: SimplePathPoint2DType[]
     }
   | {
+      /** an open line clicked on a curved part: the bezier is split there */
+      labelId: IdType
+      closed: false
+      curve: true
+      site: CurveCutSite
+      points: SimplePathPoint2DType[]
+    }
+  | {
       labelId: IdType
       closed: true
       site: CurveCutSite
@@ -130,8 +138,10 @@ function stillCuttable(
 /**
  * Try to cut the polyline nearest to a click.
  *
- * Open lines split immediately. The first pick on a closed polyline marks
- * where to open it and the next pick splits it. All positions are image pixels.
+ * Open lines split immediately, on a straight or a curved part (a curve is
+ * split exactly at the click, both halves keeping its shape). The first pick
+ * on a closed polyline marks where to open it and the next pick splits it.
+ * All positions are image pixels.
  *
  * @param click the click position (image frame)
  * @param click.x click x (image px)
@@ -240,6 +250,33 @@ export function performCut(
       }
       continue
     }
+    if (result.kind === "curve") {
+      // The click is nearest a curved part. Measure it against the drawn
+      // curve (not its control points) and split the bezier there, the way
+      // a closed outline is cut, so both halves keep the curve's exact shape.
+      const curveResult = findCurveCutSite(points, click, radius, snapRadius)
+      if (curveResult.kind === "site") {
+        if (best === null || curveResult.site.distance < best.site.distance) {
+          best = {
+            labelId,
+            closed: false,
+            curve: true,
+            site: curveResult.site,
+            points
+          }
+        }
+      } else if (
+        curveResult.kind === "near-endpoint" &&
+        (bestRejection === null ||
+          curveResult.distance < bestRejection.distance)
+      ) {
+        bestRejection = {
+          kind: "near-endpoint",
+          distance: curveResult.distance
+        }
+      }
+      continue
+    }
     if (result.kind === "site") {
       if (best === null || result.site.distance < best.site.distance) {
         best = { labelId, closed: false, site: result.site, points }
@@ -273,6 +310,15 @@ export function performCut(
       openedPoints: [...second, ...first.slice(1)]
     })
     return "first-picked"
+  }
+  if ("curve" in best) {
+    // A cut snapped onto the curve's own end anchor at the line's end would
+    // leave a one-point half.
+    const halves = buildCurveCutHalves(best.points, best.site, snapRadius)
+    if (halves.first.length < 2 || halves.second.length < 2) {
+      return "near-endpoint"
+    }
+    return commitCut(itemIndex, best.labelId, halves.first, halves.second)
   }
   const { first, second } = buildCutHalves(best.points, best.site)
   return commitCut(itemIndex, best.labelId, first, second)

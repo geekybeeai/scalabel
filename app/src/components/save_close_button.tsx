@@ -1,6 +1,6 @@
 import React from "react"
 
-import Session from "../common/session"
+import { fetchEmbedExport } from "../common/embed_export"
 
 interface State {
   /** True while a Save & Close request is in flight */
@@ -37,19 +37,10 @@ export class SaveCloseButton extends React.Component<{}, State> {
     }
     this.setState({ saving: true })
 
-    const reduxState = Session.store.getState().present
-    const projectName = reduxState.task.config.projectName
-    const sessionId = projectName.replace(/^embed_/, "")
-
+    let sessionId = ""
     let annotations: unknown = null
     try {
-      const resp = await fetch(
-        `./getExport?project_name=${encodeURIComponent(projectName)}`
-      )
-      if (!resp.ok) {
-        throw new Error(`getExport returned ${resp.status}`)
-      }
-      annotations = await resp.json()
+      ;({ sessionId, annotations } = await fetchEmbedExport())
     } catch (err) {
       // eslint-disable-next-line no-alert
       window.alert(

@@ -71,7 +71,9 @@ import {
 import { DASH_LINE, DELETE_HIGHLIGHT_COLOR } from "../drawable/2d/common"
 import { getColorByCategory, toCssColor } from "../drawable/util"
 import { advanceAnts, getAntsOffset } from "../drawable/2d/marching_ants"
+import { disarmOneShotTools } from "../common/tool_arming"
 import {
+  ContentCutCurveIcon,
   ContentCutIcon,
   CURVE_CUT_CURSOR,
   CUT_CURSOR,
@@ -105,7 +107,6 @@ import {
   setCaptureMode,
   setPositions,
   setStampHandlers,
-  setStampMode,
   setStampOptions,
   startPreview,
   undoPositions
@@ -528,6 +529,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
           }
           onClick={() => {
             this._menuAnchor = null
+            // Arm from a clean state: a tool left armed would take the click.
+            disarmOneShotTools()
             setCutMode(true)
             this.setCursor(CUT_CURSOR)
             this.forceUpdate()
@@ -549,6 +552,29 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
           }
           onClick={() => {
             this._menuAnchor = null
+            disarmOneShotTools()
+            setCurveCutMode(true)
+            this.setCursor(CURVE_CUT_CURSOR)
+            this.forceUpdate()
+          }}
+        >
+          <ContentCutCurveIcon fontSize="small" style={{ marginRight: 8 }} />
+          Divide curve
+        </MenuItem>
+        <MenuItem
+          dense
+          disabled={
+            Session.label2dList.isDrawingInProgress() ||
+            this.state.task.config.tracking ||
+            (
+              this.state.user.viewerConfigs[this.props.id] as unknown as {
+                showCurvesOnly?: boolean
+              }
+            ).showCurvesOnly === true
+          }
+          onClick={() => {
+            this._menuAnchor = null
+            disarmOneShotTools()
             armSegmentDelete()
             this.setCursor(CUT_CURSOR)
             this.forceUpdate()
@@ -2350,17 +2376,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     if (this._cutItemIndex !== state.user.select.item) {
       // Navigating to another image disarms the cut tools.
       if (this._cutItemIndex !== -1) {
-        setCutMode(false)
-        setCurveCutMode(false)
-        setStraightenMode(false)
-        setSimplifyMode(false)
-        setStampMode(false)
-        setCaptureMode(false)
-        endPreview()
-        endGrab()
-        resetSegmentDelete()
+        disarmOneShotTools()
         clearMarked()
-        resetFreeform()
       }
       this._cutItemIndex = state.user.select.item
     }

@@ -19,6 +19,7 @@ import { changeViewerConfig } from "../action/common"
 import { drawHistory } from "../common/draw_history"
 import Session from "../common/session"
 import { isCutMode, onCutModeChange, setCutMode } from "../common/cut_state"
+import { disarmOneShotTools } from "../common/tool_arming"
 import {
   isCurveCutMode,
   onCurveCutModeChange,
@@ -649,8 +650,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               (this._viewerConfig as ImageViewerConfigType)?.showCurvesOnly !==
                 true
             ) {
-              setCurveCutMode(false)
-              setStraightenMode(false)
+              disarmOneShotTools()
               setCutMode(true)
             }
           }}
@@ -694,8 +694,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               (this._viewerConfig as ImageViewerConfigType)?.showCurvesOnly !==
                 true
             ) {
-              setCutMode(false)
-              setStraightenMode(false)
+              disarmOneShotTools()
               setCurveCutMode(true)
             }
           }}
@@ -1022,6 +1021,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               (this._viewerConfig as ImageViewerConfigType)?.showCurvesOnly !==
                 true
             ) {
+              disarmOneShotTools()
               armSegmentDelete()
             }
           }}
