@@ -14,6 +14,7 @@ import { SyncActionMessageType } from "../types/message"
 import { FullStore } from "../types/redux"
 import { State } from "../types/state"
 import { configureStore } from "./configure_store"
+import { setEmbedSynchronizer } from "./embed_export"
 import Session from "./session"
 import { makeSyncMiddleware } from "./sync_middleware"
 import { Synchronizer } from "./synchronizer"
@@ -100,6 +101,8 @@ export function initSessionForTask(
     userId,
     containerName
   )
+  // (an export for the parent page waits for edits still on their way)
+  setEmbedSynchronizer(synchronizer)
   const syncMiddleware = makeSyncMiddleware(synchronizer)
 
   // Initialize empty store

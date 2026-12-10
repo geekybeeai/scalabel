@@ -17,6 +17,7 @@ import {
   IdType,
   LabelType,
   PathPoint2DType,
+  PathPointType,
   SimplePathPoint2DType,
   State
 } from "../../types/state"
@@ -136,6 +137,89 @@ function stillCuttable(
 }
 
 /**
+ * One open line or polygon against the click: the cut site it offers, or why
+ * it refuses one (a polygon, a line end), whichever applies.
+ *
+ * @param labelId
+ * @param points the label's stored points
+ * @param isPolygon
+ * @param click
+ * @param click.x
+ * @param click.y
+ * @param radius
+ * @param snapRadius
+ */
+function scanLine(
+  labelId: IdType,
+  points: SimplePathPoint2DType[],
+  isPolygon: boolean,
+  click: { x: number; y: number },
+  radius: number,
+  snapRadius: number
+): {
+  /** the cut site this line offers */
+  candidate: Candidate | null
+  /** why it refuses one */
+  rejection: { kind: CutResult; distance: number } | null
+} {
+  const none = { candidate: null, rejection: null }
+  const scanPoints = isPolygon ? [...points, points[0]] : points
+  const scanned = findCutSite(scanPoints, click, radius, snapRadius)
+  // A curve that bulges can lie farther than `radius` from every span of its
+  // control polygon, so a click right on the drawn curve misses there: an
+  // open line with curve points is then checked against the drawn curve.
+  const result: typeof scanned =
+    scanned.kind === "miss" &&
+    !isPolygon &&
+    points.some((p) => p.pointType !== PathPointType.LINE)
+      ? { kind: "curve", distance: Infinity }
+      : scanned
+  if (result.kind === "miss") {
+    return none
+  }
+  if (isPolygon) {
+    const distance =
+      result.kind === "site" ? result.site.distance : result.distance
+    return { candidate: null, rejection: { kind: "closed", distance } }
+  }
+  if (result.kind === "curve") {
+    // The click is nearest a curved part. Measure it against the drawn curve
+    // (not its control points) and split the bezier there, the way a closed
+    // outline is cut, so both halves keep the curve's exact shape.
+    const curveResult = findCurveCutSite(points, click, radius, snapRadius)
+    if (curveResult.kind === "site") {
+      return {
+        candidate: {
+          labelId,
+          closed: false,
+          curve: true,
+          site: curveResult.site,
+          points
+        },
+        rejection: null
+      }
+    }
+    if (curveResult.kind === "near-endpoint") {
+      return {
+        candidate: null,
+        rejection: { kind: "near-endpoint", distance: curveResult.distance }
+      }
+    }
+    return none
+  }
+  if (result.kind === "site") {
+    return {
+      candidate: { labelId, closed: false, site: result.site, points },
+      rejection: null
+    }
+  }
+  return {
+    candidate: null,
+    rejection: { kind: result.kind, distance: result.distance }
+  }
+}
+
+/**
  * Try to cut the polyline nearest to a click.
  *
  * Open lines split immediately, on a straight or a curved part (a curve is
@@ -237,54 +321,26 @@ export function performCut(
       }
       continue
     }
-    const scanPoints = isPolygon ? [...points, points[0]] : points
-    const result = findCutSite(scanPoints, click, radius, snapRadius)
-    if (result.kind === "miss") {
-      continue
+    const found = scanLine(
+      labelId,
+      points,
+      isPolygon,
+      click,
+      radius,
+      snapRadius
+    )
+    if (
+      found.candidate !== null &&
+      (best === null || found.candidate.site.distance < best.site.distance)
+    ) {
+      best = found.candidate
     }
-    if (isPolygon) {
-      const distance =
-        result.kind === "site" ? result.site.distance : result.distance
-      if (bestRejection === null || distance < bestRejection.distance) {
-        bestRejection = { kind: "closed", distance }
-      }
-      continue
-    }
-    if (result.kind === "curve") {
-      // The click is nearest a curved part. Measure it against the drawn
-      // curve (not its control points) and split the bezier there, the way
-      // a closed outline is cut, so both halves keep the curve's exact shape.
-      const curveResult = findCurveCutSite(points, click, radius, snapRadius)
-      if (curveResult.kind === "site") {
-        if (best === null || curveResult.site.distance < best.site.distance) {
-          best = {
-            labelId,
-            closed: false,
-            curve: true,
-            site: curveResult.site,
-            points
-          }
-        }
-      } else if (
-        curveResult.kind === "near-endpoint" &&
-        (bestRejection === null ||
-          curveResult.distance < bestRejection.distance)
-      ) {
-        bestRejection = {
-          kind: "near-endpoint",
-          distance: curveResult.distance
-        }
-      }
-      continue
-    }
-    if (result.kind === "site") {
-      if (best === null || result.site.distance < best.site.distance) {
-        best = { labelId, closed: false, site: result.site, points }
-      }
-    } else {
-      if (bestRejection === null || result.distance < bestRejection.distance) {
-        bestRejection = { kind: result.kind, distance: result.distance }
-      }
+    if (
+      found.rejection !== null &&
+      (bestRejection === null ||
+        found.rejection.distance < bestRejection.distance)
+    ) {
+      bestRejection = found.rejection
     }
   }
 

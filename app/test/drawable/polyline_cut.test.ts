@@ -554,6 +554,28 @@ describe("performCut", () => {
     expect(Object.keys(getState().task.items[0].labels)).toHaveLength(1)
   })
 
+  test("cuts a strongly bulging curve clicked on the drawn curve, far from its control spans", () => {
+    initializeTestingObjects()
+    drawHistory.reset()
+    // (review of #8: the drawn curve's middle (50, 150) is about 50 px from every
+    //  control span, so the control-polygon scan alone missed it)
+    seedLine(
+      "bulge",
+      [
+        [0, 0],
+        [0, 200],
+        [100, 200],
+        [100, 0]
+      ],
+      LabelTypeName.POLYLINE_2D,
+      [],
+      false,
+      "LCCL"
+    )
+    expect(performCut({ x: 50, y: 150 }, 20, 8)).toBe("cut")
+    expect(Object.keys(getState().task.items[0].labels)).toHaveLength(2)
+  })
+
   test("marks both halves manual after cutting a prediction", () => {
     initializeTestingObjects()
     drawHistory.reset()

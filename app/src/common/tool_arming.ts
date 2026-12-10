@@ -16,12 +16,18 @@ import { resetFreeform } from "./freeform_select_state"
 import { endGrab } from "./grab_move_state"
 import { resetSegmentDelete } from "./segment_delete_state"
 import { setSimplifyMode } from "./simplify_state"
-import { endPreview, setCaptureMode, setStampMode } from "./stamp_state"
+import {
+  endPreview,
+  setCaptureMode,
+  setPanelOpen,
+  setStampMode
+} from "./stamp_state"
 import { setStraightenMode } from "./straighten_state"
 
 /**
  * Disarm every one-shot tool and drop its pending picks. Nothing is written
- * to the labels: a stamp preview is discarded and a carried line snaps back.
+ * to the labels: a stamp preview is discarded (its panel closed) and a carried
+ * line snaps back.
  * The batch-delete selection (Ctrl+click marks) is kept.
  */
 export function disarmOneShotTools(): void {
@@ -30,6 +36,7 @@ export function disarmOneShotTools(): void {
   setStraightenMode(false)
   setSimplifyMode(false)
   setStampMode(false)
+  setPanelOpen(false)
   setCaptureMode(false)
   setArcMode(false)
   setDisjointMode(false)

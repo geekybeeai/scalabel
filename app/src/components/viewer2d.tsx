@@ -736,8 +736,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
+              disarmOneShotTools()
               setStraightenMode(true)
             }
           }}
@@ -779,9 +778,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
-              setStraightenMode(false)
+              disarmOneShotTools()
               setSimplifyMode(true)
             }
           }}
@@ -823,13 +820,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
-              setStraightenMode(false)
-              setSimplifyMode(false)
-              setStampMode(false)
-              setPanelOpen(false)
-              setArcMode(false)
+              disarmOneShotTools()
               setDisjointMode(true)
             }
           }}
@@ -881,13 +872,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
-              setStraightenMode(false)
-              setSimplifyMode(false)
-              setStampMode(false)
-              setPanelOpen(false)
-              setDisjointMode(false)
+              disarmOneShotTools()
               setArcMode(true)
             }
           }}
@@ -932,10 +917,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
-              setStraightenMode(false)
-              setSimplifyMode(false)
+              disarmOneShotTools()
               // Open the panel AND arm the tool: the settings are editable
               // straight away, and the next click picks the guide line.
               setPanelOpen(true)
