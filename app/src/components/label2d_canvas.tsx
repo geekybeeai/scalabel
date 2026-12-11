@@ -15,7 +15,12 @@ import {
   reset as resetPanState,
   shouldDeferPointerDown
 } from "../common/pointer_pan_state"
-import { isCutMode, setCutMode } from "../common/cut_state"
+import {
+  getClosedCutPick,
+  isCutMode,
+  onCutModeChange,
+  setCutMode
+} from "../common/cut_state"
 import { isCurveCutMode, setCurveCutMode } from "../common/curve_cut_state"
 import { isStraightenMode, setStraightenMode } from "../common/straighten_state"
 import { armKey, recordKeyDown, recordKeyUp } from "../common/keyboard_state"
@@ -51,9 +56,12 @@ import {
 } from "../common/freeform_select_state"
 import { runFreeformSelect } from "../drawable/2d/freeform_select"
 import {
+  confirmClosedCut,
   CUT_CLICK_RADIUS_PX,
   CUT_SNAP_RADIUS_PX,
-  performCut
+  CutVisibilityFilter,
+  performCut,
+  PolylineCutResult
 } from "../drawable/2d/polyline_cut"
 import {
   commitPendingSegmentDelete,
@@ -63,7 +71,9 @@ import {
 import { DASH_LINE, DELETE_HIGHLIGHT_COLOR } from "../drawable/2d/common"
 import { getColorByCategory, toCssColor } from "../drawable/util"
 import { advanceAnts, getAntsOffset } from "../drawable/2d/marching_ants"
+import { disarmOneShotTools } from "../common/tool_arming"
 import {
+  ContentCutCurveIcon,
   ContentCutIcon,
   CURVE_CUT_CURSOR,
   CUT_CURSOR,
@@ -97,7 +107,6 @@ import {
   setCaptureMode,
   setPositions,
   setStampHandlers,
-  setStampMode,
   setStampOptions,
   startPreview,
   undoPositions
@@ -262,6 +271,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
   private _menuAnchor: { left: number; top: number } | null = null
   /** unsubscribe from delete-segment state changes */
   private _offSegmentDelete: (() => void) | null = null
+  /** unsubscribe from cut-mode and closed-cut pick changes */
+  private _offCutChange: (() => void) | null = null
   /** unsubscribe from marked-for-deletion set changes */
   private _offMarkedChange: (() => void) | null = null
   /** unsubscribe from freeform-select tool changes */
@@ -369,6 +380,7 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     this._offSegmentDelete = onSegmentDeleteChange(() =>
       this.onSegmentDeleteStateChange()
     )
+    this._offCutChange = onCutModeChange(() => this.redraw())
     this._offMarkedChange = onMarkedChange(() => {
       // Repaint immediately, and start/stop the marching-ants animation
       // depending on whether anything is now marked.
@@ -402,6 +414,11 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     if (this._offSegmentDelete !== null) {
       this._offSegmentDelete()
       this._offSegmentDelete = null
+    }
+    this._offCutChange?.()
+    this._offCutChange = null
+    if (getClosedCutPick()?.viewerId === this.props.id) {
+      setCutMode(false)
     }
     if (this._offMarkedChange !== null) {
       this._offMarkedChange()
@@ -512,6 +529,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
           }
           onClick={() => {
             this._menuAnchor = null
+            // Arm from a clean state: a tool left armed would take the click.
+            disarmOneShotTools()
             setCutMode(true)
             this.setCursor(CUT_CURSOR)
             this.forceUpdate()
@@ -533,6 +552,29 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
           }
           onClick={() => {
             this._menuAnchor = null
+            disarmOneShotTools()
+            setCurveCutMode(true)
+            this.setCursor(CURVE_CUT_CURSOR)
+            this.forceUpdate()
+          }}
+        >
+          <ContentCutCurveIcon fontSize="small" style={{ marginRight: 8 }} />
+          Divide curve
+        </MenuItem>
+        <MenuItem
+          dense
+          disabled={
+            Session.label2dList.isDrawingInProgress() ||
+            this.state.task.config.tracking ||
+            (
+              this.state.user.viewerConfigs[this.props.id] as unknown as {
+                showCurvesOnly?: boolean
+              }
+            ).showCurvesOnly === true
+          }
+          onClick={() => {
+            this._menuAnchor = null
+            disarmOneShotTools()
             armSegmentDelete()
             this.setCursor(CUT_CURSOR)
             this.forceUpdate()
@@ -615,6 +657,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
         true
       )
       this.drawSegmentDeleteOverlay(
+        this.labelContext,
+        this.displayToImageRatio * this._upResRatio
+      )
+      this.drawClosedCutPick(
         this.labelContext,
         this.displayToImageRatio * this._upResRatio
       )
@@ -794,45 +840,17 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       }
       return
     }
-    // One-shot cut tool: while armed, this click belongs to the scissors.
-    // It never starts a draw or select; a successful cut disarms the tool,
-    // any rejection keeps it armed so the user can re-aim.
+    // While armed, each click belongs to the cut tool. A completed cut
+    // disarms it. Closed outlines wait for a second click or Enter.
     if (isCutMode()) {
-      const config = this.state.user.viewerConfigs[this.props.id]
       const result = performCut(
         mousePos,
         CUT_CLICK_RADIUS_PX / this.displayToImageRatio,
         CUT_SNAP_RADIUS_PX / this.displayToImageRatio,
-        {
-          hideLabels: config.hideLabels,
-          hiddenLabelTypes:
-            config.hiddenLabelTypes !== undefined
-              ? config.hiddenLabelTypes
-              : [],
-          hiddenCategories:
-            config.hiddenCategories !== undefined ? config.hiddenCategories : []
-        }
+        this.cutVisibility(),
+        this.props.id
       )
-      switch (result) {
-        case "cut":
-          setCutMode(false)
-          this.setDefaultCursor()
-          break
-        case "curve":
-          alert(
-            Severity.WARNING,
-            "Cannot cut a curved segment — straighten it first."
-          )
-          break
-        case "closed":
-          alert(Severity.WARNING, "Cut works on open polylines only.")
-          break
-        case "near-endpoint":
-          alert(Severity.WARNING, "Too close to an endpoint to cut.")
-          break
-        case "miss":
-          break
-      }
+      this.handleCutResult(result)
       return
     }
     // Divide curve: splits the clicked bezier into two adjustable groups.
@@ -1172,6 +1190,46 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     context.fillStyle = "rgba(255, 0, 200, 0.9)"
     context.arc(x, y, 5, 0, 2 * Math.PI)
     context.fill()
+  }
+
+  /**
+   * Mark the first point picked on a closed outline.
+   *
+   * @param context the label canvas context
+   * @param ratio image-to-canvas coordinate scale
+   */
+  private drawClosedCutPick(
+    context: CanvasRenderingContext2D,
+    ratio: number
+  ): void {
+    const pick = getClosedCutPick()
+    if (
+      pick === null ||
+      pick.viewerId !== this.props.id ||
+      pick.itemIndex !== this.state.user.select.item
+    ) {
+      return
+    }
+    const visibility = this.cutVisibility()
+    const label = this.state.task.items[pick.itemIndex]?.labels[pick.labelId]
+    if (
+      label === undefined ||
+      visibility.hideLabels ||
+      visibility.hiddenLabelTypes.includes(label.type) ||
+      visibility.hiddenCategories.includes(label.category[0])
+    ) {
+      return
+    }
+    const point = pick.openedPoints[0]
+    context.save()
+    context.beginPath()
+    context.arc(point.x * ratio, point.y * ratio, 8, 0, 2 * Math.PI)
+    context.fillStyle = "#1976d2"
+    context.strokeStyle = "#ffffff"
+    context.lineWidth = 2
+    context.fill()
+    context.stroke()
+    context.restore()
   }
 
   /**
@@ -1537,7 +1595,7 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     // laptop palm rejection blocks trackpad taps while a key is held, so the
     // C/D click gestures must work sequentially too. See
     // common/keyboard_state.ts.
-    recordKeyDown(e.key)
+    recordKeyDown(e.key, e.code)
     if (!e.ctrlKey && !e.metaKey) {
       armKey(e.key, Date.now())
     }
@@ -1555,6 +1613,16 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       // Escape cancels the pending delete at any phase — nothing committed.
       resetSegmentDelete()
       this.setDefaultCursor()
+      return
+    }
+
+    if (
+      e.key === Key.ENTER &&
+      getClosedCutPick()?.viewerId === this.props.id &&
+      this.canRunShortcut(e)
+    ) {
+      e.preventDefault()
+      this.handleCutResult(confirmClosedCut(this.cutVisibility(), this.props.id))
       return
     }
 
@@ -1747,6 +1815,64 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
         alert(Severity.WARNING, "Too close to an endpoint to divide.")
         break
       default:
+        break
+    }
+  }
+
+  /** Viewer filters shared by both steps of the cut gesture. */
+  private cutVisibility(): CutVisibilityFilter {
+    const config = this.state.user.viewerConfigs[this.props.id]
+    return {
+      hideLabels: config.hideLabels,
+      hiddenLabelTypes: config.hiddenLabelTypes ?? [],
+      hiddenCategories: config.hiddenCategories ?? []
+    }
+  }
+
+  /**
+   * Update the cut tool and report how to complete a pending pick.
+   *
+   * @param result the outcome of the cut gesture
+   */
+  private handleCutResult(result: PolylineCutResult): void {
+    switch (result) {
+      case "cut":
+        setCutMode(false)
+        this.setDefaultCursor()
+        break
+      case "first-picked":
+        alert(
+          Severity.INFO,
+          "Click a second point to split, or press Enter to open here."
+        )
+        break
+      case "curve":
+        alert(Severity.WARNING, "Cannot cut a curved segment.")
+        break
+      case "closed":
+        alert(Severity.WARNING, "Cut works on polylines only.")
+        break
+      case "near-endpoint":
+        alert(
+          Severity.WARNING,
+          getClosedCutPick() === null
+            ? "Too close to an endpoint to cut."
+            : "Pick a point farther from the first cut."
+        )
+        break
+      case "wrong-line":
+        alert(Severity.WARNING, "Pick the second point on the same outline.")
+        break
+      case "wrong-viewer":
+        alert(
+          Severity.WARNING,
+          "Finish the cut in the viewer where you picked the first point, or press Esc to cancel."
+        )
+        break
+      case "stale":
+        alert(Severity.WARNING, "The outline changed. Pick the first point again.")
+        break
+      case "miss":
         break
     }
   }
@@ -2217,21 +2343,20 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
    * @param {KeyboardEvent} e - event
    */
   public onKeyUp(e: KeyboardEvent): void {
-    // Keep the module-level key record faithful to the physical keyboard even
-    // when frozen (the matching keydown was recorded before the freeze check).
-    recordKeyUp(e.key)
+    // A press recorded before reconnection can be released during the freeze.
+    const { key, code } = e
+    recordKeyUp(key, code)
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+    delete this._keyDownMap[key]
+    this._labelHandler.onKeyUp(e)
     if (this.checkFreeze()) {
       return
     }
 
-    const key = e.key
-    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-    delete this._keyDownMap[key]
     if (key === Key.CONTROL || key === Key.META) {
       // Control or command
       this.setDefaultCursor()
     }
-    this._labelHandler.onKeyUp(e)
     this._labelList.onDrawableUpdate()
   }
 
@@ -2251,17 +2376,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     if (this._cutItemIndex !== state.user.select.item) {
       // Navigating to another image disarms the cut tools.
       if (this._cutItemIndex !== -1) {
-        setCutMode(false)
-        setCurveCutMode(false)
-        setStraightenMode(false)
-        setSimplifyMode(false)
-        setStampMode(false)
-        setCaptureMode(false)
-        endPreview()
-        endGrab()
-        resetSegmentDelete()
+        disarmOneShotTools()
         clearMarked()
-        resetFreeform()
       }
       this._cutItemIndex = state.user.select.item
     }

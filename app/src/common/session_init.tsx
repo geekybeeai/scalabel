@@ -14,6 +14,7 @@ import { SyncActionMessageType } from "../types/message"
 import { FullStore } from "../types/redux"
 import { State } from "../types/state"
 import { configureStore } from "./configure_store"
+import { setEmbedSynchronizer } from "./embed_export"
 import Session from "./session"
 import { makeSyncMiddleware } from "./sync_middleware"
 import { Synchronizer } from "./synchronizer"
@@ -56,6 +57,17 @@ export function initSession(containerName: string): void {
 }
 
 /**
+ * Returns the URL prefix the label page is mounted under: everything before
+ * the trailing `/label` (or `/label.html`) segment.
+ *
+ * @param pathname - `location.pathname` of the label page
+ * @returns e.g. `""`, `"/scalabel"` or `"/staging/scalabel"`
+ */
+export function socketPathPrefix(pathname: string): string {
+  return pathname.replace(/\/label(\.html)?\/?$/, "").replace(/\/+$/, "")
+}
+
+/**
  * Initializes a frontend session given the task's identifying information
  *
  * @param taskIndex
@@ -71,8 +83,13 @@ export function initSessionForTask(
   containerName: string,
   devMode: boolean
 ): void {
-  // Initialize socket connection to the backend
+  // Initialize socket connection to the backend. The socket.io path follows
+  // the prefix this page was served under, so a Scalabel mounted behind a
+  // reverse proxy (e.g. /scalabel/label or /staging/scalabel/label) syncs with
+  // its own server: /scalabel/socket.io, /staging/scalabel/socket.io, or plain
+  // /socket.io when served at the root.
   const socket = io.connect(location.origin, {
+    path: `${socketPathPrefix(location.pathname)}/socket.io`,
     transports: ["websocket"],
     upgrade: false
   })
@@ -85,6 +102,8 @@ export function initSessionForTask(
     userId,
     containerName
   )
+  // (an export for the parent page waits for edits still on their way)
+  setEmbedSynchronizer(synchronizer)
   const syncMiddleware = makeSyncMiddleware(synchronizer)
 
   // Initialize empty store
