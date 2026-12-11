@@ -98,14 +98,15 @@ changes are ready to integrate:
    npm run build
    ```
 
-2. After the build succeeds, copy the generated contents of `app/dist/` into
-   `tmi-tcp-ui/scalabel/app/dist/`, replacing the previous build.
-3. Commit the updated build output on the corresponding `tmi-tcp-ui` branch
-   so the UI can use the latest Scalabel changes.
+2. After the build succeeds, copy the entire contents of `app/` into
+   `tmi-tcp-ui/scalabel/app/`, including `app/dist/` and all other app files.
+   Do not copy only the `dist/` directory.
+3. Commit the updated `scalabel/app/` contents on the corresponding
+   `tmi-tcp-ui` branch so the UI can use the latest Scalabel changes.
 
-Only transfer the generated build, not the entire Scalabel source repository.
-Make Scalabel code changes in this repository rather than editing the generated
-files in `tmi-tcp-ui`, then rebuild and repeat the handoff.
+Only transfer the `app/` directory, not the entire Scalabel source repository.
+Make Scalabel code changes in this repository rather than editing the synced
+copy in `tmi-tcp-ui`, then rebuild and repeat the handoff.
 
 <br>
 
