@@ -85,6 +85,28 @@ python3 -m pip install -U scalabel
 
 For other operating systems or if you wish to use the Docker image, please refer to the [installation guide](https://doc.scalabel.ai/setup.html).
 
+### TMI TCP UI build handoff
+
+This repository is the source of truth for Scalabel development. The
+[TMI TCP UI](https://github.com/geekybeeai/tmi-tcp-ui) repository uses the
+prebuilt Scalabel application under its `scalabel/` directory. Whenever Scalabel
+changes are ready to integrate:
+
+1. Run the production build from the root of this repository:
+
+   ```bash
+   npm run build
+   ```
+
+2. After the build succeeds, copy the generated contents of `app/dist/` into
+   `tmi-tcp-ui/scalabel/app/dist/`, replacing the previous build.
+3. Commit the updated build output on the corresponding `tmi-tcp-ui` branch
+   so the UI can use the latest Scalabel changes.
+
+Only transfer the generated build, not the entire Scalabel source repository.
+Make Scalabel code changes in this repository rather than editing the generated
+files in `tmi-tcp-ui`, then rebuild and repeat the handoff.
+
 <br>
 
 ### [Creating a new annotation project](https://doc.scalabel.ai/quick-start.html)
