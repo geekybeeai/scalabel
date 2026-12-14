@@ -1923,12 +1923,6 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
         if (categoryIndex < categories.length) {
           e.preventDefault()
           Session.dispatch(changeSelect({ category: categoryIndex }))
-          // Marked lines (Ctrl+click, lasso, rectangle) all take the type too,
-          // as one undo step. Done before the selected-line change below so
-          // the undo record holds the marked lines' old types.
-          if (markedCount() > 0) {
-            this.applyCategoryToMarked(categoryIndex)
-          }
           // Only retarget existing labels when something is actually
           // selected: changeSelectedLabelsCategories dereferences
           // labelIds[0][0] and would throw on an empty selection.
