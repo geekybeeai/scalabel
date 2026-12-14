@@ -22,8 +22,9 @@ import {
   setMeasureSubMode
 } from "../common/measure_state"
 import { measureReadout, validMetresPerPx } from "../common/measure_scale"
-import { getState } from "../common/session"
+import Session, { getState } from "../common/session"
 import { distance } from "../drawable/2d/measure_geometry"
+import { currentMeasuredLine } from "../drawable/2d/polyline_measure"
 
 /** The job's image scale, or null when it has none. */
 export function jobMetresPerPx(): number | null {
@@ -36,10 +37,20 @@ export function jobMetresPerPx(): number | null {
 export class MeasureReadoutPanel extends React.Component {
   /** unsubscribe from measure state changes */
   private offChange: (() => void) | null = null
+  /** unsubscribe from the labels' changes */
+  private offStore: (() => void) | null = null
 
-  /** Subscribe so the panel follows the measurement. */
+  /**
+   * Subscribe so the panel follows the measurement, and the measured line as
+   * it changes (an undo, a redo or a sync while it is shown).
+   */
   public componentDidMount(): void {
     this.offChange = onMeasureChange(() => this.forceUpdate())
+    this.offStore = Session.store.subscribe(() => {
+      if (isMeasureMode() && getMeasuredLine() !== null) {
+        this.forceUpdate()
+      }
+    })
   }
 
   /** Stop listening when the panel goes away. */
@@ -47,6 +58,10 @@ export class MeasureReadoutPanel extends React.Component {
     if (this.offChange !== null) {
       this.offChange()
       this.offChange = null
+    }
+    if (this.offStore !== null) {
+      this.offStore()
+      this.offStore = null
     }
   }
 
@@ -60,7 +75,8 @@ export class MeasureReadoutPanel extends React.Component {
     const mode = getMeasureMode()
     const { first, second, cursor } = getMeasurePoints()
     const end = second ?? cursor
-    const line = getMeasuredLine()
+    // (the line as it stands now: an undo or a sync after the click shows)
+    const line = currentMeasuredLine()
     const readout = measureReadout(
       {
         mode,

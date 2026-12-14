@@ -4,6 +4,7 @@ import { GrabMode, GrabState } from "../../src/common/grab_move_state"
 import {
   clearMarked,
   getMarked,
+  markLabels,
   toggleMarked
 } from "../../src/common/multi_delete_state"
 import Session, { getState } from "../../src/common/session"
@@ -259,6 +260,18 @@ describe("move and copy the marked set", () => {
     expect(drawHistory.undo()).toBe(false)
     expect(drawHistory.redo()).toBe(true)
     expect(ids()).toHaveLength(5)
+  })
+
+  test("undo of a copy puts the marks back on the originals; redo on the copies", () => {
+    markLabels(["lineA", "lineB"])
+    commitGrab(groupGrab(["lineA", "lineB"], GrabMode.COPY, 0, 20))
+    const copies = getMarked()
+    expect(copies.sort()).not.toEqual(["lineA", "lineB"])
+    expect(drawHistory.undo()).toBe(true)
+    expect(getMarked().sort()).toEqual(["lineA", "lineB"])
+    expect(drawHistory.redo()).toBe(true)
+    expect(getMarked().sort()).toEqual(copies.sort())
+    expect(markedLineIds(getState(), 0).sort()).toEqual(copies.sort())
   })
 
   test("one-line W/E is unchanged: a single carry still records one line", () => {

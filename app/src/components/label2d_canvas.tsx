@@ -144,7 +144,6 @@ import { isSimplifyMode, setSimplifyMode } from "../common/simplify_state"
 import {
   addMeasurePoint,
   clearMeasure,
-  getMeasuredLine,
   getMeasureMode,
   getMeasurePoints,
   isMeasureMode,
@@ -153,7 +152,10 @@ import {
   setMeasureCursor,
   setMeasureMode
 } from "../common/measure_state"
-import { findMeasuredLine } from "../drawable/2d/polyline_measure"
+import {
+  currentMeasuredLine,
+  findMeasuredLine
+} from "../drawable/2d/polyline_measure"
 import { commitGrab } from "../drawable/2d/polyline_grab_move"
 import {
   endGrab,
@@ -891,10 +893,13 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     const ffConfig = this.state.user.viewerConfigs[
       this.props.id
     ] as ImageViewerConfigType
+    // (Not while measuring: Measure only reads, and a Shift+click lasso would
+    // mark lines for delete.)
     const freeformAllowed =
       !this._labelList.isDrawingInProgress() &&
       !this.state.task.config.tracking &&
-      ffConfig?.showCurvesOnly !== true
+      ffConfig?.showCurvesOnly !== true &&
+      !isMeasureMode()
     if (!e.ctrlKey && !e.metaKey && freeformAllowed) {
       // Shift+drag is always a freeform lasso; the armed toolbar mode follows
       // the selected sub-mode.
@@ -1175,8 +1180,11 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       return
     }
     // Measure: the cursor stands in for the second point, so the distance
-    // runs live (repainted through the measure subscription).
-    setMeasureCursor(mousePos)
+    // runs live (repainted through the measure subscription, once: nothing
+    // else needs the move while the second point is pending).
+    if (setMeasureCursor(mousePos)) {
+      return
+    }
     const active = this._labelList.selectedLabels.find(
       (label) =>
         label.editing && !(label instanceof Polygon2D && label.isDrawing)
@@ -1532,10 +1540,14 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       addMeasurePoint({ x: mousePos.x, y: mousePos.y })
       return
     }
+    const config = this.state.user.viewerConfigs[
+      this.props.id
+    ] as ImageViewerConfigType
     const picked = findMeasuredLine(
       mousePos,
       CUT_CLICK_RADIUS_PX / this.displayToImageRatio,
-      this.cutVisibility()
+      this.cutVisibility(),
+      config.showCurvesOnly === true
     )
     setMeasuredLine(picked)
     if (picked === null) {
@@ -1562,7 +1574,7 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     context.strokeStyle = MEASURE_COLOR
     context.fillStyle = MEASURE_COLOR
     context.lineWidth = 2
-    const line = getMeasuredLine()
+    const line = currentMeasuredLine()
     if (getMeasureMode() === "line" && line !== null && line.path.length > 1) {
       context.lineWidth = 4
       context.globalAlpha = 0.8
@@ -2178,14 +2190,6 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
    * processing the key.
    */
   private handleEscape(): boolean {
-    if (isMeasureMode()) {
-      // First Esc drops the measurement shown; a second closes the tool.
-      if (!clearMeasure()) {
-        setMeasureMode(false)
-        this.setDefaultCursor()
-      }
-      return true
-    }
     if (isDisjointMode()) {
       setDisjointMode(false)
       this.setDefaultCursor()
@@ -2219,6 +2223,16 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       return true
     }
 
+    if (isMeasureMode()) {
+      // First Esc drops the measurement shown; a second closes the tool. (After
+      // a carried line, a half-drawn arc or a preview: those are cancelled first.)
+      if (!clearMeasure()) {
+        setMeasureMode(false)
+        this.setDefaultCursor()
+      }
+      return true
+    }
+
     if (isStraightenMode()) {
       // Escape disarms the one-shot straighten tool.
       setStraightenMode(false)
@@ -2242,8 +2256,13 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
 
     if (markedCount() > 0) {
       // Escape clears the batch-delete selection (redraw via the subscription).
+      // Marks left on lines that no longer exist (an undone copy) are dropped
+      // too, but do not use up the key.
+      const shown = markedLineIds(this.state, this.state.user.select.item)
       clearMarked()
-      return true
+      if (shown.length > 0) {
+        return true
+      }
     }
 
     if (isFreeformActive()) {
@@ -2567,6 +2586,9 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       )
       return
     }
+    // Measure only reads: it closes when a line is picked up, so Esc goes to
+    // the carry and the click drops the line.
+    setMeasureMode(false)
     startGrab(
       label.labelId,
       this.state.user.select.item,

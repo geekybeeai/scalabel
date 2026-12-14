@@ -4,6 +4,7 @@ import { addLabel, deleteLabel } from "../action/common"
 import { LabelTypeName } from "../const/common"
 import { getShapes } from "../functional/state_util"
 import { IdType, LabelType, ShapeType, State } from "../types/state"
+import { clearMarked, markLabels } from "./multi_delete_state"
 import Session, { dispatch, getState } from "./session"
 
 /** A snapshot of a polyline, enough to recreate it exactly. */
@@ -68,6 +69,16 @@ interface Command {
   stampedLines?: LineSnapshot[]
   /** "grouped": every line one multi-line action touched, as ONE step. */
   group?: GroupEntry[]
+  /** "grouped": the marked lines before and after it (a copy moves the marks) */
+  marks?: GroupMarks
+}
+
+/** The marked lines before and after a multi-line action. */
+export interface GroupMarks {
+  /** marked before (restored by undo) */
+  before: IdType[]
+  /** marked after (restored by redo) */
+  after: IdType[]
 }
 
 /**
@@ -189,8 +200,14 @@ export class DrawHistory {
    *
    * @param itemIndex the item the lines belong to
    * @param entries one entry per line the action touched
+   * @param marks the marked lines before and after, when the action moved
+   * the marks (a copy marks the copies): undo and redo move them back and forth
    */
-  public recordGroup(itemIndex: number, entries: GroupEntry[]): void {
+  public recordGroup(
+    itemIndex: number,
+    entries: GroupEntry[],
+    marks?: GroupMarks
+  ): void {
     const kept = entries.filter((e) => e.before !== null || e.after !== null)
     if (kept.length === 0) {
       return
@@ -199,7 +216,8 @@ export class DrawHistory {
       kind: "grouped",
       itemIndex,
       labelId: kept[0].labelId,
-      group: kept
+      group: kept,
+      ...(marks !== undefined ? { marks } : {})
     })
     this._redoStack = []
   }
@@ -308,6 +326,10 @@ export class DrawHistory {
             this.setLine(command.itemIndex, entry.before)
           }
         }
+        if (command.marks !== undefined) {
+          clearMarked()
+          markLabels(command.marks.before)
+        }
         this._redoStack.push(command)
         return true
       } else if (command.kind === "cut") {
@@ -374,6 +396,10 @@ export class DrawHistory {
           } else {
             this.setLine(command.itemIndex, entry.after)
           }
+        }
+        if (command.marks !== undefined) {
+          clearMarked()
+          markLabels(command.marks.after)
         }
         this._undoStack.push(command)
         return true

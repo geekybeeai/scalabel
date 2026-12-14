@@ -171,13 +171,14 @@ describe("embed round-trip", () => {
     expect(Object.keys(exported)).toEqual(["frames", "config", "info"])
   })
 
-  test("no scale in, no scale out (never a guessed one)", async () => {
+  test("no usable scale in, no feet (never a guessed scale); info back as it came", async () => {
     for (const [i, info] of [
       undefined,
       {},
       { metres_per_px: "0.06" },
       { metres_per_px: 0 },
-      { metres_per_px: -1 }
+      { metres_per_px: -1 },
+      { metres_per_px: 150, zoom: 20 }
     ].entries()) {
       const annotations =
         info === undefined
@@ -188,7 +189,26 @@ describe("embed round-trip", () => {
         annotations
       )
       expect(taskMpp).toBeUndefined()
-      expect(Object.keys(exported)).toEqual(["frames", "config"])
+      if (info === undefined) {
+        expect(Object.keys(exported)).toEqual(["frames", "config"])
+      } else {
+        expect(exported.info).toEqual(info)
+      }
     }
+  })
+
+  test("every info key goes back out unchanged (review of #10)", async () => {
+    const info = {
+      metres_per_px: 0.0588,
+      lat: 37.95,
+      zoom: 20,
+      source: { kind: "satellite" }
+    }
+    const { taskMpp, exported } = await openExportClose(
+      "550e8400-e29b-41d4-a716-446655444444",
+      { ...samplePayload.annotations, info }
+    )
+    expect(taskMpp).toBe(0.0588)
+    expect(exported.info).toEqual(info)
   })
 })

@@ -429,6 +429,11 @@ export interface ConfigType {
    * `info.metres_per_px`; absent means the scale is unknown.
    */
   metresPerPx?: number
+  /**
+   * The opened line artifact's `info` object as JSON text, exactly as it came
+   * (embedded edit sessions only); the export gives it back unchanged.
+   */
+  datasetInfoJson?: string
   /** whether to use autosave */
   autosave: boolean
   /** whether bots are enabled */

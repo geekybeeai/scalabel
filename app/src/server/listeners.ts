@@ -8,7 +8,7 @@ import { filterXSS } from "xss"
 import { DashboardContents, TaskOptions } from "../components/dashboard"
 import { getSubmissionTime } from "../components/util"
 import { FormField } from "../const/project"
-import { DatasetExport, ItemExport } from "../types/export"
+import { DatasetExport, DatasetInfoExport, ItemExport } from "../types/export"
 import { Project } from "../types/project"
 import { correctAnnotations } from "./annotation_fix"
 import { getProjectStatuses } from "./correction_status"
@@ -32,7 +32,7 @@ import { convertStateToExport } from "./export"
 import { FileStorage } from "./file_storage"
 import Logger from "./logger"
 import { getExportName, now } from "./path"
-import { artifactMetresPerPx, validMetresPerPx } from "../common/measure_scale"
+import { artifactMetresPerPx } from "../common/measure_scale"
 import { ProjectStore } from "./project_store"
 import { S3Storage } from "./s3_storage"
 import {
@@ -401,6 +401,11 @@ export class Listeners {
       const metresPerPx = artifactMetresPerPx(annotations)
       if (metresPerPx !== null) {
         filteredProject.config.metresPerPx = metresPerPx
+      }
+      // The artifact's info as a whole, every key, for the export to give back.
+      const info = (annotations as { info?: unknown }).info
+      if (typeof info === "object" && info !== null && !Array.isArray(info)) {
+        filteredProject.config.datasetInfoJson = JSON.stringify(info)
       }
 
       await Promise.all([
@@ -815,12 +820,13 @@ export class Listeners {
       }
     }
     dataset.frames = items
-    // An embedded session opened with an image scale gives it back, so the
-    // lines saved and opened again keep their scale (and an unedited save
-    // stays equal to the lines it opened with).
-    const metresPerPx = validMetresPerPx(tasks[0]?.config.metresPerPx)
-    if (metresPerPx !== null) {
-      dataset.info = { metres_per_px: metresPerPx }
+    // An embedded session opened with an info object (the image scale and
+    // any other fact) gives it back unchanged, so the lines saved and opened
+    // again keep their scale (and an unedited save stays equal to the lines
+    // it opened with). Whether Measure shows feet is decided on opening.
+    const datasetInfoJson = tasks[0]?.config.datasetInfoJson
+    if (datasetInfoJson !== undefined) {
+      dataset.info = JSON.parse(datasetInfoJson) as DatasetInfoExport
     }
     return {
       exportName: getExportName(projectName),

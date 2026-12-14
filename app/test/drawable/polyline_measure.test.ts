@@ -15,9 +15,16 @@ import {
   setMeasureSubMode
 } from "../../src/common/measure_state"
 import Session, { getState } from "../../src/common/session"
+import {
+  armFreeform,
+  resetFreeform
+} from "../../src/common/freeform_select_state"
 import { disarmOneShotTools } from "../../src/common/tool_arming"
 import { LabelTypeName } from "../../src/const/common"
-import { findMeasuredLine } from "../../src/drawable/2d/polyline_measure"
+import {
+  currentMeasuredLine,
+  findMeasuredLine
+} from "../../src/drawable/2d/polyline_measure"
 import { makeLabel, makePathPoint2D } from "../../src/functional/states"
 import { PathPointType } from "../../src/types/state"
 import { initializeTestingObjects } from "./util"
@@ -39,6 +46,36 @@ function seedLine(id: string, vertices: number[][], category = 0): void {
       item: 0,
       type: LabelTypeName.POLYLINE_2D,
       category: [category],
+      shapes: shapes.map((shape) => shape.id)
+    },
+    false
+  )
+  Session.dispatch(action.addLabel(0, label, shapes))
+}
+
+/**
+ * Seed a polyline with one curve: a straight from (0,0) to (100,0), then a
+ * cubic to (200,100).
+ *
+ * @param id label id
+ */
+function seedCurvedLine(id: string): void {
+  const pts: Array<[number, number, PathPointType]> = [
+    [0, 0, PathPointType.LINE],
+    [100, 0, PathPointType.LINE],
+    [150, 0, PathPointType.CURVE],
+    [200, 50, PathPointType.CURVE],
+    [200, 100, PathPointType.LINE]
+  ]
+  const shapes = pts.map(([x, y, pointType]) =>
+    makePathPoint2D({ x, y, pointType, label: [id] })
+  )
+  const label = makeLabel(
+    {
+      id,
+      item: 0,
+      type: LabelTypeName.POLYLINE_2D,
+      category: [0],
       shapes: shapes.map((shape) => shape.id)
     },
     false
@@ -183,5 +220,61 @@ describe("measure a line", () => {
     expect(getMeasuredLine()).toBeNull()
     setMeasureMode(false)
     setMeasureSubMode("points")
+  })
+
+  test("in the curves-only view only lines with curves are measured, by their curves", () => {
+    initializeTestingObjects()
+    seedLine("straight", [
+      [0, 200],
+      [100, 200]
+    ])
+    seedCurvedLine("curved")
+    // a straight line is not drawn in that view: not measured
+    expect(findMeasuredLine({ x: 50, y: 202 }, 20, visible, true)).toBeNull()
+    expect(findMeasuredLine({ x: 50, y: 202 }, 20, visible)?.labelId).toBe(
+      "straight"
+    )
+    // the curved line's straight part is hidden too; its curve is picked
+    expect(findMeasuredLine({ x: 50, y: 2 }, 20, visible, true)).toBeNull()
+    const onCurve = findMeasuredLine({ x: 185, y: 40 }, 20, visible, true)
+    expect(onCurve?.labelId).toBe("curved")
+    expect(onCurve?.lengthPx).toBeGreaterThan(100 + 100 * Math.SQRT2 * 0.9)
+  })
+
+  test("the measured line is read as it stands now (an undo after the click)", () => {
+    initializeTestingObjects()
+    drawHistory.reset()
+    seedLine("a", [
+      [0, 0],
+      [300, 0]
+    ])
+    setMeasureMode(true)
+    setMeasureSubMode("line")
+    setMeasuredLine(findMeasuredLine({ x: 150, y: 2 }, 20, visible))
+    expect(currentMeasuredLine()?.lengthPx).toBeCloseTo(300, 6)
+    // the line changes after the click (here replaced, as a sync would)
+    Session.dispatch(action.deleteLabel(0, "a"))
+    seedLine("a", [
+      [0, 0],
+      [0, 400]
+    ])
+    expect(currentMeasuredLine()?.lengthPx).toBeCloseTo(400, 6)
+    expect(currentMeasuredLine()?.path).toEqual([
+      { x: 0, y: 0 },
+      { x: 0, y: 400 }
+    ])
+    // and gone when the line is gone
+    Session.dispatch(action.deleteLabel(0, "a"))
+    expect(currentMeasuredLine()).toBeNull()
+    setMeasureMode(false)
+    setMeasureSubMode("points")
+  })
+
+  test("arming the rectangle or freeform select closes Measure", () => {
+    setMeasureMode(true)
+    addMeasurePoint({ x: 0, y: 0 })
+    armFreeform()
+    expect(isMeasureMode()).toBe(false)
+    resetFreeform()
   })
 })

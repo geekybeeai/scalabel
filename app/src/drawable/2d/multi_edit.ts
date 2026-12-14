@@ -237,7 +237,13 @@ export function commitGroupGrab(grab: GrabState): GroupGrabOutcome {
     before: befores[k],
     after: snapshot(committed, itemIndex, id)
   }))
-  drawHistory.recordGroup(itemIndex, entries)
+  // A copy moves the marks to the copies; undo puts them back on the
+  // originals, redo on the copies again.
+  drawHistory.recordGroup(
+    itemIndex,
+    entries,
+    mode === GrabMode.COPY ? { before: ids, after: targets } : undefined
+  )
 
   if (mode === GrabMode.COPY) {
     clearMarked()
