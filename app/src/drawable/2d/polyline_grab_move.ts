@@ -8,6 +8,9 @@
  * MOVE rewrites the label in place and records a plain `recordEdit` — one undo
  * step puts it back. COPY adds a brand-new label and records it with
  * `recordUserLine`, matching how a pasted line is recorded.
+ *
+ * A carried marked set (several lines) is written by `commitGroupGrab`
+ * (multi_edit.ts) as one undo step.
  */
 
 import _ from "lodash"
@@ -22,6 +25,7 @@ import { LabelTypeName } from "../../const/common"
 import { getShapes } from "../../functional/state_util"
 import { makePathPoint2D } from "../../functional/states"
 import { IdType, LabelType, PathPoint2DType } from "../../types/state"
+import { commitGroupGrab } from "./multi_edit"
 
 /** Outcome of a drop, mapped to user feedback by the caller. */
 export type GrabOutcome = "moved" | "copied" | "miss"
@@ -100,6 +104,10 @@ export function findGrabbableLabel(
  * @param grab the finished gesture state
  */
 export function commitGrab(grab: GrabState): GrabOutcome {
+  if (grab.group) {
+    // The marked set: all lines in one redux step and one undo step.
+    return commitGroupGrab(grab)
+  }
   const state = getState()
   const { labelId, itemIndex, mode, offsetX, offsetY } = grab
   const label = state.task.items[itemIndex]?.labels[labelId]

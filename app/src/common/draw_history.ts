@@ -15,7 +15,27 @@ export interface LineSnapshot {
 }
 
 /** Kind of recorded user action on a polyline. */
-type CommandKind = "created" | "deleted" | "edited" | "cut" | "stamped"
+type CommandKind =
+  | "created"
+  | "deleted"
+  | "edited"
+  | "cut"
+  | "stamped"
+  | "grouped"
+
+/**
+ * One line's part in a grouped command. `before` null means the action added
+ * the line (undo removes it); `after` null means the action removed it (undo
+ * restores it); both set means the action changed it in place.
+ */
+export interface GroupEntry {
+  /** The line's label id */
+  labelId: IdType
+  /** The line before the action, or null if the action created it */
+  before: LineSnapshot | null
+  /** The line after the action, or null if the action removed it */
+  after: LineSnapshot | null
+}
 
 /**
  * One recorded user action on a polyline.
@@ -26,6 +46,8 @@ type CommandKind = "created" | "deleted" | "edited" | "cut" | "stamped"
  * redo re-applies `after`.
  * - "cut": the user cut a line in two. Undo removes the new half and restores
  * the original; redo re-truncates the original and re-adds the new half.
+ * - "grouped": one action on several lines (line type of the marked set, move
+ * or copy of the marked set). Undo and redo act on all of them together.
  */
 interface Command {
   /** What the user did */
@@ -44,6 +66,8 @@ interface Command {
   newLine?: LineSnapshot
   /** "stamped": every mark added by one stamp, undone and redone together. */
   stampedLines?: LineSnapshot[]
+  /** "grouped": every line one multi-line action touched, as ONE step. */
+  group?: GroupEntry[]
 }
 
 /**
@@ -158,6 +182,29 @@ export class DrawHistory {
   }
 
   /**
+   * Record one action that touched several lines (set the line type of all
+   * marked lines, move or copy the marked set) as ONE undo step. Entries whose
+   * before and after are both null are ignored. Any pending redo is
+   * invalidated.
+   *
+   * @param itemIndex the item the lines belong to
+   * @param entries one entry per line the action touched
+   */
+  public recordGroup(itemIndex: number, entries: GroupEntry[]): void {
+    const kept = entries.filter((e) => e.before !== null || e.after !== null)
+    if (kept.length === 0) {
+      return
+    }
+    this._undoStack.push({
+      kind: "grouped",
+      itemIndex,
+      labelId: kept[0].labelId,
+      group: kept
+    })
+    this._redoStack = []
+  }
+
+  /**
    * Record that one polyline is being removed (deleted by the user, or dropped
    * because an edit made it invalid), so undo can restore it from the given
    * snapshot. Any pending redo is invalidated.
@@ -249,6 +296,20 @@ export class DrawHistory {
         }
         this._redoStack.push(command)
         return true
+      } else if (command.kind === "grouped") {
+        // Undo a multi-line action = put every line back as it was, together.
+        if (command.group === undefined) {
+          continue
+        }
+        for (const entry of [...command.group].reverse()) {
+          if (entry.before === null) {
+            this.removeLine(command.itemIndex, entry.labelId)
+          } else {
+            this.setLine(command.itemIndex, entry.before)
+          }
+        }
+        this._redoStack.push(command)
+        return true
       } else if (command.kind === "cut") {
         // Undo a cut = remove the new second half, restore the original line.
         if (command.before === undefined || command.newLine === undefined) {
@@ -299,6 +360,20 @@ export class DrawHistory {
         }
         for (const line of command.stampedLines) {
           this.setLine(command.itemIndex, line)
+        }
+        this._undoStack.push(command)
+        return true
+      } else if (command.kind === "grouped") {
+        // Redo a multi-line action = apply every line's after state again.
+        if (command.group === undefined) {
+          continue
+        }
+        for (const entry of command.group) {
+          if (entry.after === null) {
+            this.removeLine(command.itemIndex, entry.labelId)
+          } else {
+            this.setLine(command.itemIndex, entry.after)
+          }
         }
         this._undoStack.push(command)
         return true

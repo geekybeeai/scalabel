@@ -41,7 +41,7 @@ const CATEGORY_DISPLAY_NAME: { [name: string]: string } = {
  *
  * @param name canonical category name from the config
  */
-function categoryDisplayName(name: string): string {
+export function categoryDisplayName(name: string): string {
   return CATEGORY_DISPLAY_NAME[name] ?? name
 }
 
