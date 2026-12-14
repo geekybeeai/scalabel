@@ -1035,7 +1035,11 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
     return (
       <React.Fragment key={`selectSplit2dButton${this.props.id}`}>
         <Tooltip
-          title={mode === "rectangle" ? "Rectangle select" : "Freeform select"}
+          title={
+            mode === "rectangle"
+              ? "Rectangle select: left to right = lines inside (blue), right to left = lines touched (green)"
+              : "Freeform select"
+          }
           enterDelay={500}
           TransitionComponent={Fade}
           TransitionProps={{ timeout: 600 }}

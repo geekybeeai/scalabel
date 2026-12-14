@@ -16,7 +16,9 @@ import * as React from "react"
 
 import { changeSelect } from "../action/common"
 import { changeSelectedLabelsCategories } from "../action/select"
+import { markedCount } from "../common/multi_delete_state"
 import { dispatch, getState } from "../common/session"
+import { applyCategoryToMarked } from "../drawable/2d/multi_edit"
 import { getColorByCategory } from "../drawable/util"
 import { categoryStyle } from "../styles/label"
 import { Component } from "./component"
@@ -41,8 +43,26 @@ const CATEGORY_DISPLAY_NAME: { [name: string]: string } = {
  *
  * @param name canonical category name from the config
  */
-function categoryDisplayName(name: string): string {
+export function categoryDisplayName(name: string): string {
   return CATEGORY_DISPLAY_NAME[name] ?? name
+}
+
+/**
+ * Lines marked on the canvas (Ctrl+click, lasso, rectangle) all take the
+ * picked line type, as one undo step. Runs before the selected-line change so
+ * the undo record holds the marked lines' old types.
+ *
+ * @param categoryIndex the picked category index
+ */
+function applyToMarked(categoryIndex: number): void {
+  if (markedCount() === 0) {
+    return
+  }
+  const name = getState().task.config.categories[categoryIndex]
+  applyCategoryToMarked(
+    categoryIndex,
+    categoryDisplayName(name !== undefined ? name : String(categoryIndex))
+  )
 }
 
 /**
@@ -58,6 +78,7 @@ function handleChange(
 ): void {
   if (categoryIndex !== null) {
     dispatch(changeSelect({ category: categoryIndex }))
+    applyToMarked(categoryIndex)
 
     // If any labels are currently selected, update their category too
     const state = getState()
@@ -87,6 +108,7 @@ function handleTreeSelect(
   }
   const catIdx = Number(categoryIndex)
   dispatch(changeSelect({ category: catIdx }))
+  applyToMarked(catIdx)
 
   // If any labels are currently selected, update their category too
   const state = getState()
