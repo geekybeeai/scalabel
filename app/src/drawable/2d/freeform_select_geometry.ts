@@ -1,4 +1,5 @@
-import { IdType } from "../../types/state"
+import { IdType, PathPointType } from "../../types/state"
+import { curveGroupIndices } from "./curve_groups"
 
 /** A 2D point in the image frame. */
 export interface Pt {
@@ -14,6 +15,144 @@ export interface LassoLine {
   pts: Pt[]
   /** whether the line's own path closes (polygon) */
   closed: boolean
+  /**
+   * the point type of each vertex (LINE anchor or CURVE control point). Only
+   * the crossing test reads it, to follow curves rather than their control
+   * points; absent means every point is a plain vertex.
+   */
+  types?: PathPointType[]
+}
+
+/**
+ * How a rectangle selects. "window": only lines completely inside (as the
+ * lasso). "crossing": every line the rectangle touches or encloses.
+ */
+export type RectSelectKind = "window" | "crossing"
+
+/**
+ * Pick window or crossing from the two rectangle corners in SCREEN position,
+ * as AutoCAD does: second corner left of the first = crossing, otherwise
+ * window. Screen (not image) position matters because the view can be
+ * rotated.
+ *
+ * @param firstScreen the first corner on screen
+ * @param secondScreen the second corner on screen
+ */
+export function rectSelectKind(
+  firstScreen: Pt,
+  secondScreen: Pt
+): RectSelectKind {
+  return secondScreen.x < firstScreen.x ? "crossing" : "window"
+}
+
+/** Samples per bezier when a curve is followed for the crossing test. */
+const CURVE_SAMPLES = 16
+
+/**
+ * A point on a cubic bezier.
+ *
+ * @param a start anchor
+ * @param c1 first control point
+ * @param c2 second control point
+ * @param b end anchor
+ * @param t curve parameter, 0..1
+ */
+function cubicAt(a: Pt, c1: Pt, c2: Pt, b: Pt, t: number): Pt {
+  const u = 1 - t
+  const w0 = u * u * u
+  const w1 = 3 * u * u * t
+  const w2 = 3 * u * t * t
+  const w3 = t * t * t
+  return {
+    x: w0 * a.x + w1 * c1.x + w2 * c2.x + w3 * b.x,
+    y: w0 * a.y + w1 * c1.y + w2 * c2.y + w3 * b.y
+  }
+}
+
+/**
+ * The line as drawn, as a plain open point chain: straight spans as they are,
+ * each bezier (LINE, CURVE, CURVE, LINE) sampled along the curve, and for a
+ * closed line the closing span appended so the chain ends at its start.
+ *
+ * @param line the candidate line
+ */
+export function flattenLine(line: LassoLine): Pt[] {
+  const n = line.pts.length
+  if (line.types === undefined || line.types.length !== n || n < 4) {
+    const out = line.pts.map((p) => ({ x: p.x, y: p.y }))
+    if (line.closed && n > 1) {
+      out.push({ x: line.pts[0].x, y: line.pts[0].y })
+    }
+    return out
+  }
+  const groups = curveGroupIndices(line.types, line.closed)
+  const groupAt = new Map<number, number[]>()
+  for (const g of groups) {
+    groupAt.set(g[0], g)
+  }
+  const anchors: number[] = []
+  for (let i = 0; i < n; i++) {
+    if (line.types[i] !== PathPointType.CURVE) {
+      anchors.push(i)
+    }
+  }
+  if (anchors.length === 0) {
+    return line.pts.map((p) => ({ x: p.x, y: p.y }))
+  }
+  const out: Pt[] = [{ x: line.pts[anchors[0]].x, y: line.pts[anchors[0]].y }]
+  const spanCount = line.closed ? anchors.length : anchors.length - 1
+  for (let k = 0; k < spanCount; k++) {
+    const from = anchors[k]
+    const to = anchors[(k + 1) % anchors.length]
+    const g = groupAt.get(from)
+    if (g !== undefined && g[3] === to) {
+      const a = line.pts[g[0]]
+      const c1 = line.pts[g[1]]
+      const c2 = line.pts[g[2]]
+      const b = line.pts[g[3]]
+      for (let s = 1; s <= CURVE_SAMPLES; s++) {
+        out.push(cubicAt(a, c1, c2, b, s / CURVE_SAMPLES))
+      }
+    } else {
+      out.push({ x: line.pts[to].x, y: line.pts[to].y })
+    }
+  }
+  return out
+}
+
+/**
+ * Crossing test: true if any part of the line, as drawn, is inside the region
+ * or touches its boundary. A line completely inside counts too, so a crossing
+ * always takes everything a window would.
+ *
+ * @param line the candidate line
+ * @param region the region vertices (implicitly closed)
+ */
+export function lineCrossesRegion(line: LassoLine, region: Pt[]): boolean {
+  if (region.length < 3 || line.pts.length === 0) {
+    return false
+  }
+  const chain = flattenLine(line)
+  for (const p of chain) {
+    if (pointInPolygon(p, region)) {
+      return true
+    }
+  }
+  for (let i = 0; i + 1 < chain.length; i++) {
+    for (let j = 0; j < region.length; j++) {
+      if (
+        segmentsIntersect(
+          chain[i],
+          chain[i + 1],
+          region[j],
+          region[(j + 1) % region.length]
+        )
+      ) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 /**
@@ -137,15 +276,25 @@ export function lineHitsLasso(line: LassoLine, lasso: Pt[]): boolean {
 }
 
 /**
- * The ids of every line completely enclosed by the lasso.
+ * The ids of every line completely enclosed by the lasso (window, the default)
+ * or, for a crossing, every line the region touches.
  *
  * @param lines the candidate lines
  * @param lasso the lasso polygon vertices
+ * @param kind window (enclosed only) or crossing (touching)
  */
-export function findLassoHits(lines: LassoLine[], lasso: Pt[]): IdType[] {
+export function findLassoHits(
+  lines: LassoLine[],
+  lasso: Pt[],
+  kind: RectSelectKind = "window"
+): IdType[] {
   const hits: IdType[] = []
   for (const line of lines) {
-    if (lineHitsLasso(line, lasso)) {
+    const hit =
+      kind === "crossing"
+        ? lineCrossesRegion(line, lasso)
+        : lineHitsLasso(line, lasso)
+    if (hit) {
       hits.push(line.id)
     }
   }
