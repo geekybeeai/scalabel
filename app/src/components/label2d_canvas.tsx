@@ -132,6 +132,19 @@ import {
   setArcMode
 } from "../common/arc_state"
 import { isSimplifyMode, setSimplifyMode } from "../common/simplify_state"
+import {
+  addMeasurePoint,
+  clearMeasure,
+  getMeasuredLine,
+  getMeasureMode,
+  getMeasurePoints,
+  isMeasureMode,
+  onMeasureChange,
+  setMeasuredLine,
+  setMeasureCursor,
+  setMeasureMode
+} from "../common/measure_state"
+import { findMeasuredLine } from "../drawable/2d/polyline_measure"
 import { commitGrab } from "../drawable/2d/polyline_grab_move"
 import {
   endGrab,
@@ -178,6 +191,9 @@ import {
 } from "../drawable/2d/polyline_stamp_geometry"
 import { alert } from "../common/alert"
 import { Severity } from "../types/common"
+
+/** Colour of the measure tool's marks: magenta, which no line type uses. */
+const MEASURE_COLOR = "#ff00ff"
 
 interface ClassType {
   /** label canvas */
@@ -277,6 +293,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
   private _offMarkedChange: (() => void) | null = null
   /** unsubscribe from freeform-select tool changes */
   private _offFreeformChange: (() => void) | null = null
+  /** unsubscribe from measure-tool changes */
+  private _offMeasureChange: (() => void) | null = null
   /** unsubscribe from stamp-tool changes */
   private _offStampChange: (() => void) | null = null
   /** pending commit timer for the delete-segment preview */
@@ -390,6 +408,9 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     this._offFreeformChange = onFreeformChange(() => {
       this.redraw()
     })
+    this._offMeasureChange = onMeasureChange(() => {
+      this.redraw()
+    })
   }
 
   /**
@@ -428,6 +449,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       this._offFreeformChange()
       this._offFreeformChange = null
     }
+    this._offMeasureChange?.()
+    this._offMeasureChange = null
     this.clearSegmentDeleteTimers()
   }
 
@@ -681,6 +704,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
         this.displayToImageRatio * this._upResRatio
       )
       this.drawDisjointHints(
+        this.labelContext,
+        this.displayToImageRatio * this._upResRatio
+      )
+      this.drawMeasureOverlay(
         this.labelContext,
         this.displayToImageRatio * this._upResRatio
       )
@@ -1023,6 +1050,9 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       this._labelList.onDrawableUpdate()
       return
     }
+    // Measure: the cursor stands in for the second point, so the distance
+    // runs live (repainted through the measure subscription).
+    setMeasureCursor(mousePos)
     const active = this._labelList.selectedLabels.find(
       (label) =>
         label.editing && !(label instanceof Polygon2D && label.isDrawing)
@@ -1066,6 +1096,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     }
     if (isStraightenMode()) {
       this.setCursor(STRAIGHTEN_CURSOR)
+      return
+    }
+    if (isMeasureMode()) {
+      this.setCursor("crosshair")
       return
     }
     if (isCutMode() || isSegmentDeleteActive()) {
@@ -1356,6 +1390,78 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
         context.beginPath()
         context.arc(points[i].x * ratio, points[i].y * ratio, 6, 0, 2 * Math.PI)
         context.stroke()
+      }
+    }
+    context.restore()
+  }
+
+  /**
+   * Take a measure-tool click: a point of the two-point distance, or the line
+   * whose length is wanted. Read only: no label changes.
+   *
+   * @param mousePos the click position, in image px
+   */
+  private handleMeasure(mousePos: Vector2D): void {
+    if (getMeasureMode() === "points") {
+      addMeasurePoint({ x: mousePos.x, y: mousePos.y })
+      return
+    }
+    const picked = findMeasuredLine(
+      mousePos,
+      CUT_CLICK_RADIUS_PX / this.displayToImageRatio,
+      this.cutVisibility()
+    )
+    setMeasuredLine(picked)
+    if (picked === null) {
+      alert(Severity.WARNING, "Click on a line to measure its length.")
+    }
+  }
+
+  /**
+   * Draw the measurement: the two points and the straight run between them
+   * (to the cursor while the second point is pending), or the picked line.
+   * Magenta, which no line type uses.
+   *
+   * @param context the label canvas context
+   * @param ratio image-to-canvas scale (displayToImageRatio * upResRatio)
+   */
+  private drawMeasureOverlay(
+    context: CanvasRenderingContext2D,
+    ratio: number
+  ): void {
+    if (!isMeasureMode()) {
+      return
+    }
+    context.save()
+    context.strokeStyle = MEASURE_COLOR
+    context.fillStyle = MEASURE_COLOR
+    context.lineWidth = 2
+    const line = getMeasuredLine()
+    if (getMeasureMode() === "line" && line !== null && line.path.length > 1) {
+      context.lineWidth = 4
+      context.globalAlpha = 0.8
+      context.beginPath()
+      context.moveTo(line.path[0].x * ratio, line.path[0].y * ratio)
+      for (let i = 1; i < line.path.length; i++) {
+        context.lineTo(line.path[i].x * ratio, line.path[i].y * ratio)
+      }
+      context.stroke()
+    }
+    const { first, second, cursor } = getMeasurePoints()
+    if (getMeasureMode() === "points" && first !== null) {
+      const end = second ?? cursor
+      if (end !== null) {
+        context.setLineDash(second === null ? [6, 4] : [])
+        context.beginPath()
+        context.moveTo(first.x * ratio, first.y * ratio)
+        context.lineTo(end.x * ratio, end.y * ratio)
+        context.stroke()
+        context.setLineDash([])
+      }
+      for (const p of second === null ? [first] : [first, second]) {
+        context.beginPath()
+        context.arc(p.x * ratio, p.y * ratio, 4, 0, 2 * Math.PI)
+        context.fill()
       }
     }
     context.restore()
@@ -1884,6 +1990,14 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
    * processing the key.
    */
   private handleEscape(): boolean {
+    if (isMeasureMode()) {
+      // First Esc drops the measurement shown; a second closes the tool.
+      if (!clearMeasure()) {
+        setMeasureMode(false)
+        this.setDefaultCursor()
+      }
+      return true
+    }
     if (isDisjointMode()) {
       setDisjointMode(false)
       this.setDefaultCursor()
@@ -1984,6 +2098,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     if (isGrabbing()) {
       // A carried line (W/E) drops on the next click.
       this.dropGrabbedLine()
+      return true
+    }
+    if (isMeasureMode()) {
+      this.handleMeasure(mousePos)
       return true
     }
     if (isStraightenMode()) {
