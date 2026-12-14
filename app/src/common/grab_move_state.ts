@@ -7,6 +7,9 @@
  * where it was and moves a copy. Escape cancels, restoring the original
  * position and discarding any copy.
  *
+ * The same gesture can carry the whole marked set (W/E over a marked line, or
+ * the right-click entries): `labelIds` then holds every carried line.
+ *
  * Deliberately not a press-and-drag gesture: a drag would collide with the
  * existing pan/reshape handling on mouse-down, and press-move-click works on a
  * trackpad, where holding a button while moving is awkward.
@@ -26,6 +29,10 @@ export enum GrabMode {
 export interface GrabState {
   /** the label being moved (the original, for both modes) */
   labelId: IdType
+  /** every label carried: [labelId] for one line, the marked set for many */
+  labelIds: IdType[]
+  /** whether the marked set is carried (one undo step for all of it) */
+  group: boolean
   /** the item the label belongs to */
   itemIndex: number
   /** whether the drop moves the original or leaves a copy */
@@ -62,16 +69,21 @@ export function isGrabbing(): boolean {
  * @param mode whether to move the original or a copy
  * @param x cursor x at pick-up, in image coords
  * @param y cursor y at pick-up, in image coords
+ * @param labelIds every label to carry (defaults to just labelId)
  */
 export function startGrab(
   labelId: IdType,
   itemIndex: number,
   mode: GrabMode,
   x: number,
-  y: number
+  y: number,
+  labelIds?: IdType[]
 ): void {
   grab = {
     labelId,
+    labelIds:
+      labelIds !== undefined && labelIds.length > 0 ? [...labelIds] : [labelId],
+    group: labelIds !== undefined && labelIds.length > 0,
     itemIndex,
     mode,
     originX: x,

@@ -35,6 +35,7 @@ import {
 } from "../common/segment_delete_state"
 import {
   clearMarked,
+  isMarked,
   markedCount,
   onMarkedChange,
   toggleMarked
@@ -44,6 +45,7 @@ import {
   beginFreeformPath,
   completeRect,
   endFreeformPath,
+  getRectPreview,
   getSelectionOverlay,
   getSelectMode,
   isFreeformActive,
@@ -55,6 +57,13 @@ import {
   updateRectCursor
 } from "../common/freeform_select_state"
 import { runFreeformSelect } from "../drawable/2d/freeform_select"
+import {
+  Pt,
+  RectSelectKind,
+  rectSelectKind
+} from "../drawable/2d/freeform_select_geometry"
+import { applyCategoryToMarked, markedLineIds } from "../drawable/2d/multi_edit"
+import { categoryDisplayName } from "./toolbar_category"
 import {
   confirmClosedCut,
   CUT_CLICK_RADIUS_PX,
@@ -132,6 +141,21 @@ import {
   setArcMode
 } from "../common/arc_state"
 import { isSimplifyMode, setSimplifyMode } from "../common/simplify_state"
+import {
+  addMeasurePoint,
+  clearMeasure,
+  getMeasureMode,
+  getMeasurePoints,
+  isMeasureMode,
+  onMeasureChange,
+  setMeasuredLine,
+  setMeasureCursor,
+  setMeasureMode
+} from "../common/measure_state"
+import {
+  currentMeasuredLine,
+  findMeasuredLine
+} from "../drawable/2d/polyline_measure"
 import { commitGrab } from "../drawable/2d/polyline_grab_move"
 import {
   endGrab,
@@ -178,6 +202,9 @@ import {
 } from "../drawable/2d/polyline_stamp_geometry"
 import { alert } from "../common/alert"
 import { Severity } from "../types/common"
+
+/** Colour of the measure tool's marks: magenta, which no line type uses. */
+const MEASURE_COLOR = "#ff00ff"
 
 interface ClassType {
   /** label canvas */
@@ -269,6 +296,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
   }
   /** context-menu anchor (viewport px), null while the menu is closed */
   private _menuAnchor: { left: number; top: number } | null = null
+  /** where the right-click landed (image frame), the marked set's pick-up point */
+  private _menuImagePos: Vector2D | null = null
+  /** line-type list anchor for the marked set, null while closed */
+  private _typeMenuAnchor: { left: number; top: number } | null = null
   /** unsubscribe from delete-segment state changes */
   private _offSegmentDelete: (() => void) | null = null
   /** unsubscribe from cut-mode and closed-cut pick changes */
@@ -277,6 +308,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
   private _offMarkedChange: (() => void) | null = null
   /** unsubscribe from freeform-select tool changes */
   private _offFreeformChange: (() => void) | null = null
+  /** unsubscribe from measure-tool changes */
+  private _offMeasureChange: (() => void) | null = null
   /** unsubscribe from stamp-tool changes */
   private _offStampChange: (() => void) | null = null
   /** pending commit timer for the delete-segment preview */
@@ -390,6 +423,9 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     this._offFreeformChange = onFreeformChange(() => {
       this.redraw()
     })
+    this._offMeasureChange = onMeasureChange(() => {
+      this.redraw()
+    })
   }
 
   /**
@@ -428,6 +464,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       this._offFreeformChange()
       this._offFreeformChange = null
     }
+    this._offMeasureChange?.()
+    this._offMeasureChange = null
     this.clearSegmentDeleteTimers()
   }
 
@@ -583,10 +621,115 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
           <DeleteSegmentIcon fontSize="small" style={{ marginRight: 8 }} />
           Delete segment
         </MenuItem>
+        {this.renderMarkedMenuItems()}
       </Menu>
     )
 
-    return [ch, controlCanvas, labelCanvas, contextMenu]
+    return [ch, controlCanvas, labelCanvas, contextMenu, this.renderTypeMenu()]
+  }
+
+  /**
+   * Right-click entries for the marked set (shown only while lines are
+   * marked): move it, copy it, set its line type.
+   */
+  private renderMarkedMenuItems(): JSX.Element[] {
+    const count = markedLineIds(this.state, this.state.user.select.item).length
+    if (count === 0) {
+      return []
+    }
+    const disabled =
+      Session.label2dList.isDrawingInProgress() ||
+      this.state.task.config.tracking
+    const noun = `${count} marked line${count === 1 ? "" : "s"}`
+    const pickUp = (mode: GrabMode): void => {
+      this._menuAnchor = null
+      const from = this._menuImagePos ?? this._lastMousePos
+      if (from !== null) {
+        this.grabMarkedSet(mode, from)
+      }
+      this.forceUpdate()
+    }
+    return [
+      <MenuItem
+        key="marked-move"
+        dense
+        disabled={disabled || this._menuImagePos === null}
+        onClick={() => pickUp(GrabMode.MOVE)}
+      >
+        {`Move ${noun} (W)`}
+      </MenuItem>,
+      <MenuItem
+        key="marked-copy"
+        dense
+        disabled={disabled || this._menuImagePos === null}
+        onClick={() => pickUp(GrabMode.COPY)}
+      >
+        {`Copy ${noun} (E)`}
+      </MenuItem>,
+      <MenuItem
+        key="marked-type"
+        dense
+        disabled={disabled}
+        onClick={() => {
+          this._typeMenuAnchor = this._menuAnchor
+          this._menuAnchor = null
+          this.forceUpdate()
+        }}
+      >
+        {`Line type of ${noun}...`}
+      </MenuItem>
+    ]
+  }
+
+  /**
+   * The line-type list for the marked set, opened from the right-click menu.
+   * Picking a type sets it on every marked line as one undo step.
+   */
+  private renderTypeMenu(): JSX.Element {
+    const categories = this.state.task.config.categories ?? []
+    const close = (): void => {
+      this._typeMenuAnchor = null
+      this.forceUpdate()
+    }
+    return (
+      <Menu
+        key="marked-type-menu"
+        open={this._typeMenuAnchor !== null}
+        onClose={close}
+        anchorReference="anchorPosition"
+        anchorPosition={
+          this._typeMenuAnchor !== null ? this._typeMenuAnchor : undefined
+        }
+      >
+        {categories.map((name, index) => {
+          const rgb = getColorByCategory(index, name)
+          return (
+            <MenuItem
+              key={`marked-type-${name}`}
+              dense
+              onClick={() => {
+                close()
+                this.applyCategoryToMarked(index)
+              }}
+            >
+              <span
+                style={{
+                  display: "inline-block",
+                  width: 14,
+                  height: 14,
+                  marginRight: 8,
+                  borderRadius: 2,
+                  border: "1px solid rgba(0, 0, 0, 0.3)",
+                  background: `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`
+                }}
+              />
+              {index < 10 ? `${(index + 1) % 10}  ` : ""}
+              {categoryDisplayName(name)}
+            </MenuItem>
+          )
+        })}
+      </Menu>
+    )
   }
 
   /**
@@ -684,6 +827,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
         this.labelContext,
         this.displayToImageRatio * this._upResRatio
       )
+      this.drawMeasureOverlay(
+        this.labelContext,
+        this.displayToImageRatio * this._upResRatio
+      )
       this.labelContext.restore()
       this.controlContext.restore()
     }
@@ -746,10 +893,13 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     const ffConfig = this.state.user.viewerConfigs[
       this.props.id
     ] as ImageViewerConfigType
+    // (Not while measuring: Measure only reads, and a Shift+click lasso would
+    // mark lines for delete.)
     const freeformAllowed =
       !this._labelList.isDrawingInProgress() &&
       !this.state.task.config.tracking &&
-      ffConfig?.showCurvesOnly !== true
+      ffConfig?.showCurvesOnly !== true &&
+      !isMeasureMode()
     if (!e.ctrlKey && !e.metaKey && freeformAllowed) {
       // Shift+drag is always a freeform lasso; the armed toolbar mode follows
       // the selected sub-mode.
@@ -931,17 +1081,23 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
         const corners = completeRect(rectPos)
         if (corners !== null) {
           const config = this.state.user.viewerConfigs[this.props.id]
-          runFreeformSelect(corners, {
-            hideLabels: config.hideLabels,
-            hiddenLabelTypes:
-              config.hiddenLabelTypes !== undefined
-                ? config.hiddenLabelTypes
-                : [],
-            hiddenCategories:
-              config.hiddenCategories !== undefined
-                ? config.hiddenCategories
-                : []
-          })
+          // Second corner left of the first on screen = crossing (every line
+          // the box touches); otherwise window (enclosed lines only), as before.
+          runFreeformSelect(
+            corners,
+            {
+              hideLabels: config.hideLabels,
+              hiddenLabelTypes:
+                config.hiddenLabelTypes !== undefined
+                  ? config.hiddenLabelTypes
+                  : [],
+              hiddenCategories:
+                config.hiddenCategories !== undefined
+                  ? config.hiddenCategories
+                  : []
+            },
+            this.rectKind(corners[0], corners[2])
+          )
         }
       }
       this.setCursor("crosshair")
@@ -1023,6 +1179,12 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       this._labelList.onDrawableUpdate()
       return
     }
+    // Measure: the cursor stands in for the second point, so the distance
+    // runs live (repainted through the measure subscription, once: nothing
+    // else needs the move while the second point is pending).
+    if (setMeasureCursor(mousePos)) {
+      return
+    }
     const active = this._labelList.selectedLabels.find(
       (label) =>
         label.editing && !(label instanceof Polygon2D && label.isDrawing)
@@ -1068,6 +1230,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       this.setCursor(STRAIGHTEN_CURSOR)
       return
     }
+    if (isMeasureMode()) {
+      this.setCursor("crosshair")
+      return
+    }
     if (isCutMode() || isSegmentDeleteActive()) {
       // The scissors cursor overrides hover cursors while a tool is armed.
       this.setCursor(CUT_CURSOR)
@@ -1090,6 +1256,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       return
     }
     this._menuAnchor = { left: e.clientX, top: e.clientY }
+    const pos = this.getMousePos(e)
+    this._menuImagePos = this._pointerOutsideImage ? null : pos
     this.forceUpdate()
   }
 
@@ -1362,6 +1530,82 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
   }
 
   /**
+   * Take a measure-tool click: a point of the two-point distance, or the line
+   * whose length is wanted. Read only: no label changes.
+   *
+   * @param mousePos the click position, in image px
+   */
+  private handleMeasure(mousePos: Vector2D): void {
+    if (getMeasureMode() === "points") {
+      addMeasurePoint({ x: mousePos.x, y: mousePos.y })
+      return
+    }
+    const config = this.state.user.viewerConfigs[
+      this.props.id
+    ] as ImageViewerConfigType
+    const picked = findMeasuredLine(
+      mousePos,
+      CUT_CLICK_RADIUS_PX / this.displayToImageRatio,
+      this.cutVisibility(),
+      config.showCurvesOnly === true
+    )
+    setMeasuredLine(picked)
+    if (picked === null) {
+      alert(Severity.WARNING, "Click on a line to measure its length.")
+    }
+  }
+
+  /**
+   * Draw the measurement: the two points and the straight run between them
+   * (to the cursor while the second point is pending), or the picked line.
+   * Magenta, which no line type uses.
+   *
+   * @param context the label canvas context
+   * @param ratio image-to-canvas scale (displayToImageRatio * upResRatio)
+   */
+  private drawMeasureOverlay(
+    context: CanvasRenderingContext2D,
+    ratio: number
+  ): void {
+    if (!isMeasureMode()) {
+      return
+    }
+    context.save()
+    context.strokeStyle = MEASURE_COLOR
+    context.fillStyle = MEASURE_COLOR
+    context.lineWidth = 2
+    const line = currentMeasuredLine()
+    if (getMeasureMode() === "line" && line !== null && line.path.length > 1) {
+      context.lineWidth = 4
+      context.globalAlpha = 0.8
+      context.beginPath()
+      context.moveTo(line.path[0].x * ratio, line.path[0].y * ratio)
+      for (let i = 1; i < line.path.length; i++) {
+        context.lineTo(line.path[i].x * ratio, line.path[i].y * ratio)
+      }
+      context.stroke()
+    }
+    const { first, second, cursor } = getMeasurePoints()
+    if (getMeasureMode() === "points" && first !== null) {
+      const end = second ?? cursor
+      if (end !== null) {
+        context.setLineDash(second === null ? [6, 4] : [])
+        context.beginPath()
+        context.moveTo(first.x * ratio, first.y * ratio)
+        context.lineTo(end.x * ratio, end.y * ratio)
+        context.stroke()
+        context.setLineDash([])
+      }
+      for (const p of second === null ? [first] : [first, second]) {
+        context.beginPath()
+        context.arc(p.x * ratio, p.y * ratio, 4, 0, 2 * Math.PI)
+        context.fill()
+      }
+    }
+    context.restore()
+  }
+
+  /**
    * Record one click of the arc gesture, placing the arc on the third.
    *
    * @param mousePos the click position, in image px
@@ -1522,33 +1766,36 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       return
     }
     const state = this.state
-    const label = state.task.items[grab.itemIndex]?.labels[grab.labelId]
-    if (label === undefined) {
-      return
+    // One line for W/E on a line, every marked line for the marked set.
+    for (const labelId of grab.labelIds) {
+      const label = state.task.items[grab.itemIndex]?.labels[labelId]
+      if (label === undefined) {
+        continue
+      }
+      const drawable = this._labelList.getLabelById(labelId)
+      if (!(drawable instanceof Polygon2D)) continue
+      const path = drawable.getPath()
+      if (path === null) continue
+
+      const categories = state.task.config.categories
+      const categoryIndex = label.category[0]
+      const color = getColorByCategory(
+        categoryIndex,
+        categories !== undefined ? categories[categoryIndex] : undefined
+      )
+
+      context.save()
+      context.translate(grab.offsetX * ratio, grab.offsetY * ratio)
+      context.scale(ratio, ratio)
+      // Use the same cached Bézier path as the committed line, not its controls.
+      context.lineWidth = 4 / ratio
+      context.strokeStyle = "#000000"
+      context.stroke(path)
+      context.lineWidth = 2 / ratio
+      context.strokeStyle = toCssColor(color)
+      context.stroke(path)
+      context.restore()
     }
-    const drawable = this._labelList.getLabelById(grab.labelId)
-    if (!(drawable instanceof Polygon2D)) return
-    const path = drawable.getPath()
-    if (path === null) return
-
-    const categories = state.task.config.categories
-    const categoryIndex = label.category[0]
-    const color = getColorByCategory(
-      categoryIndex,
-      categories !== undefined ? categories[categoryIndex] : undefined
-    )
-
-    context.save()
-    context.translate(grab.offsetX * ratio, grab.offsetY * ratio)
-    context.scale(ratio, ratio)
-    // Use the same cached Bézier path as the committed line, not its controls.
-    context.lineWidth = 4 / ratio
-    context.strokeStyle = "#000000"
-    context.stroke(path)
-    context.lineWidth = 2 / ratio
-    context.strokeStyle = toCssColor(color)
-    context.stroke(path)
-    context.restore()
   }
 
   /**
@@ -1567,6 +1814,11 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     if (path.length < 2) {
       return
     }
+    const rect = getSelectMode() === "rectangle" ? getRectPreview() : null
+    if (rect !== null) {
+      this.drawRectOverlay(context, ratio, rect)
+      return
+    }
     context.save()
     context.beginPath()
     context.strokeStyle = DELETE_HIGHLIGHT_COLOR
@@ -1578,6 +1830,60 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       context.lineTo(path[i].x * ratio, path[i].y * ratio)
     }
     context.closePath()
+    context.stroke()
+    context.restore()
+  }
+
+  /**
+   * Whether a rectangle from `first` to `second` (image frame) is a window or
+   * a crossing, from where the two corners sit on SCREEN (the view may be
+   * rotated).
+   *
+   * @param first the first corner (image frame)
+   * @param second the second corner (image frame)
+   */
+  private rectKind(first: Pt, second: Pt): RectSelectKind {
+    const viewport = this._viewport
+    if (viewport === null) {
+      return "window"
+    }
+    return rectSelectKind(
+      imageToViewport(new Vector2D(first.x, first.y), viewport),
+      imageToViewport(new Vector2D(second.x, second.y), viewport)
+    )
+  }
+
+  /**
+   * Draw the rectangle being sized, AutoCAD style: a window (left to right)
+   * has a solid outline and a blue fill, a crossing (right to left) a dashed
+   * outline and a green fill.
+   *
+   * @param context the label canvas context
+   * @param ratio image-to-canvas scale
+   * @param rect the four corners (first corner, ..., cursor corner)
+   */
+  private drawRectOverlay(
+    context: CanvasRenderingContext2D,
+    ratio: number,
+    rect: Pt[]
+  ): void {
+    const crossing = this.rectKind(rect[0], rect[2]) === "crossing"
+    context.save()
+    context.beginPath()
+    context.moveTo(rect[0].x * ratio, rect[0].y * ratio)
+    for (let i = 1; i < rect.length; i++) {
+      context.lineTo(rect[i].x * ratio, rect[i].y * ratio)
+    }
+    context.closePath()
+    context.fillStyle = crossing
+      ? "rgba(0, 200, 83, 0.18)"
+      : "rgba(33, 150, 243, 0.18)"
+    context.fill()
+    context.strokeStyle = crossing
+      ? "rgba(0, 200, 83, 0.95)"
+      : "rgba(33, 150, 243, 0.95)"
+    context.lineWidth = 2
+    context.setLineDash(crossing ? DASH_LINE : [])
     context.stroke()
     context.restore()
   }
@@ -1917,6 +2223,16 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       return true
     }
 
+    if (isMeasureMode()) {
+      // First Esc drops the measurement shown; a second closes the tool. (After
+      // a carried line, a half-drawn arc or a preview: those are cancelled first.)
+      if (!clearMeasure()) {
+        setMeasureMode(false)
+        this.setDefaultCursor()
+      }
+      return true
+    }
+
     if (isStraightenMode()) {
       // Escape disarms the one-shot straighten tool.
       setStraightenMode(false)
@@ -1940,8 +2256,13 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
 
     if (markedCount() > 0) {
       // Escape clears the batch-delete selection (redraw via the subscription).
+      // Marks left on lines that no longer exist (an undone copy) are dropped
+      // too, but do not use up the key.
+      const shown = markedLineIds(this.state, this.state.user.select.item)
       clearMarked()
-      return true
+      if (shown.length > 0) {
+        return true
+      }
     }
 
     if (isFreeformActive()) {
@@ -1984,6 +2305,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     if (isGrabbing()) {
       // A carried line (W/E) drops on the next click.
       this.dropGrabbedLine()
+      return true
+    }
+    if (isMeasureMode()) {
+      this.handleMeasure(mousePos)
       return true
     }
     if (isStraightenMode()) {
@@ -2246,6 +2571,14 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       2 * CUT_CLICK_RADIUS_PX
     )
     const label = this._labelList.labelList[index]
+    // With lines marked, W/E over a marked line (or over no line) carry the
+    // whole marked set. Over an unmarked line they carry that one line, as
+    // before.
+    const marked = markedLineIds(this.state, this.state.user.select.item)
+    if (marked.length > 0 && (label === undefined || isMarked(label.labelId))) {
+      this.grabMarkedSet(mode, this._lastMousePos)
+      return
+    }
     if (label === undefined) {
       alert(
         Severity.WARNING,
@@ -2253,6 +2586,9 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       )
       return
     }
+    // Measure only reads: it closes when a line is picked up, so Esc goes to
+    // the carry and the click drops the line.
+    setMeasureMode(false)
     startGrab(
       label.labelId,
       this.state.user.select.item,
@@ -2261,6 +2597,39 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       this._lastMousePos.y
     )
     this.setCursor(GRAB_CURSOR)
+  }
+
+  /**
+   * Pick up every marked line so the set follows the cursor; a click drops it
+   * (one undo step), Escape cancels.
+   *
+   * @param mode whether the drop moves the originals or leaves copies
+   * @param from the pick-up point (image frame)
+   */
+  private grabMarkedSet(mode: GrabMode, from: Vector2D): void {
+    if (isGrabbing() || this.state.task.config.tracking) {
+      return
+    }
+    const itemIndex = this.state.user.select.item
+    const marked = markedLineIds(this.state, itemIndex)
+    if (marked.length === 0) {
+      return
+    }
+    // Start clean: an armed tool (the rectangle select, typically, just used
+    // to mark the set) would otherwise take the drop click. Marks are kept.
+    disarmOneShotTools()
+    startGrab(marked[0], itemIndex, mode, from.x, from.y, marked)
+    this.setCursor(GRAB_CURSOR)
+  }
+
+  /**
+   * Set the line type of every marked line (one undo step) and say so.
+   *
+   * @param categoryIndex the category index
+   */
+  private applyCategoryToMarked(categoryIndex: number): void {
+    const name = this.state.task.config.categories[categoryIndex]
+    applyCategoryToMarked(categoryIndex, categoryDisplayName(name))
   }
 
   /**

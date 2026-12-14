@@ -1,5 +1,6 @@
 import { Pt } from "../drawable/2d/freeform_select_geometry"
 import { isCutMode, onCutModeChange, setCutMode } from "./cut_state"
+import { setMeasureMode } from "./measure_state"
 import {
   isSegmentDeleteActive,
   onSegmentDeleteChange,
@@ -55,10 +56,14 @@ export function isFreeformDrawing(): boolean {
   return drawing
 }
 
-/** Arm the sticky mode. Disarms the cut and delete-segment tools. */
+/**
+ * Arm the sticky mode. Disarms the cut and delete-segment tools, and closes
+ * Measure (its panel and Esc would otherwise stay with it).
+ */
 export function armFreeform(): void {
   setCutMode(false)
   resetSegmentDelete()
+  setMeasureMode(false)
   if (armed) {
     return
   }

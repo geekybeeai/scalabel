@@ -423,6 +423,17 @@ export interface ConfigType {
   demoMode: boolean
   /** whether imported annotations are auto-corrected in the background */
   autoCorrect?: boolean
+  /**
+   * Image scale in metres per image pixel, for the measure tool's feet. Set
+   * only on embedded edit sessions opened with a line artifact that carries
+   * `info.metres_per_px`; absent means the scale is unknown.
+   */
+  metresPerPx?: number
+  /**
+   * The opened line artifact's `info` object as JSON text, exactly as it came
+   * (embedded edit sessions only); the export gives it back unchanged.
+   */
+  datasetInfoJson?: string
   /** whether to use autosave */
   autosave: boolean
   /** whether bots are enabled */
