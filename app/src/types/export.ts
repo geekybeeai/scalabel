@@ -26,6 +26,18 @@ export interface DatasetExport {
   frameGroups?: ItemGroupExport[]
   /** shared fields for frames */
   config: ConfigExport
+  /**
+   * Extra facts about the dataset. Only `metres_per_px` (the image scale the
+   * backend draws the DWG at) is read; it comes in with an embedded edit
+   * session's lines and goes back out with their export unchanged.
+   */
+  info?: DatasetInfoExport
+}
+
+/** Extra facts about a dataset (see DatasetExport.info). */
+export interface DatasetInfoExport {
+  /** image scale in metres per image pixel */
+  metres_per_px?: number
 }
 
 export interface SensorExportType {

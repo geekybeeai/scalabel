@@ -14,6 +14,7 @@ import { setCutMode } from "./cut_state"
 import { setDisjointMode } from "./disjoint_state"
 import { resetFreeform } from "./freeform_select_state"
 import { endGrab } from "./grab_move_state"
+import { setMeasureMode } from "./measure_state"
 import { resetSegmentDelete } from "./segment_delete_state"
 import { setSimplifyMode } from "./simplify_state"
 import {
@@ -44,4 +45,5 @@ export function disarmOneShotTools(): void {
   endGrab()
   resetSegmentDelete()
   resetFreeform()
+  setMeasureMode(false)
 }

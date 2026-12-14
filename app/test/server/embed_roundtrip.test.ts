@@ -35,7 +35,13 @@ function fakeRes(): TestResponse {
       this.body = b
       return this as unknown as TestResponse
     },
-    end(): TestResponse {
+    attachment(): TestResponse {
+      return this as unknown as TestResponse
+    },
+    end(b?: unknown): TestResponse {
+      if (b !== undefined) {
+        this.body = b
+      }
       return this as unknown as TestResponse
     }
   }
@@ -114,5 +120,75 @@ describe("embed round-trip", () => {
     )
     expect(closeRes.statusCode).toBe(204)
     expect(await projectStore.checkProjectName(projectName)).toBe(false)
+  })
+
+  /**
+   * Open a session with `payload`, read its export, close it.
+   *
+   * @param id session id
+   * @param annotations the payload's annotations
+   */
+  async function openExportClose(
+    id: string,
+    annotations: unknown
+  ): Promise<{ taskMpp: unknown; exported: { [key: string]: unknown } }> {
+    const openRes = fakeRes()
+    await listeners.openEditSessionHandler(
+      {
+        method: "POST",
+        body: { sessionId: id, annotations },
+        query: {}
+      } as unknown as Request,
+      openRes
+    )
+    expect(openRes.statusCode).toBe(200)
+    const name = `embed_${id}`
+    const tasks = await projectStore.getTasksInProject(name)
+    const exportRes = fakeRes()
+    await listeners.getExportHandler(
+      { method: "GET", query: { project_name: name } } as unknown as Request,
+      exportRes
+    )
+    const exported = JSON.parse(
+      (exportRes.body as Buffer).toString("binary")
+    ) as { [key: string]: unknown }
+    await listeners.closeEditSessionHandler(
+      { method: "POST", query: { sessionId: id } } as unknown as Request,
+      fakeRes()
+    )
+    return { taskMpp: tasks[0].config.metresPerPx, exported }
+  }
+
+  test("the image scale comes in with the lines and goes back out with the export", async () => {
+    const mpp = 0.05885644145973356
+    const { taskMpp, exported } = await openExportClose(
+      "550e8400-e29b-41d4-a716-446655443333",
+      { ...samplePayload.annotations, info: { metres_per_px: mpp } }
+    )
+    expect(taskMpp).toBe(mpp)
+    expect(exported.info).toEqual({ metres_per_px: mpp })
+    // frames and config first, as before; info only added after them
+    expect(Object.keys(exported)).toEqual(["frames", "config", "info"])
+  })
+
+  test("no scale in, no scale out (never a guessed one)", async () => {
+    for (const [i, info] of [
+      undefined,
+      {},
+      { metres_per_px: "0.06" },
+      { metres_per_px: 0 },
+      { metres_per_px: -1 }
+    ].entries()) {
+      const annotations =
+        info === undefined
+          ? samplePayload.annotations
+          : { ...samplePayload.annotations, info }
+      const { taskMpp, exported } = await openExportClose(
+        `550e8400-e29b-41d4-a716-44665544440${i}`,
+        annotations
+      )
+      expect(taskMpp).toBeUndefined()
+      expect(Object.keys(exported)).toEqual(["frames", "config"])
+    }
   })
 })
