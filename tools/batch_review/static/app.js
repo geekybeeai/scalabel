@@ -102,12 +102,15 @@ async function openBatch(id, idx) {
   try { d = await api(`/api/batch?id=${encodeURIComponent(id)}`); }
   catch (e) { toast("Cannot get " + id + " from Scalabel: " + e.message); return; }
   S.batch = d;
+  S.imgUrl = null; // the picture on screen is the old batch's: no marking on it (R.ready) until the new one loads
   lsSet("batch", d.name);
   $("#names").innerHTML = d.frames.map((f) => `<option value="${esc(f.short)}">`).join("");
   const n = d.frames.length;
   $("#slider").max = Math.max(1, n); $("#jump").max = Math.max(1, n);
   $("#total").textContent = "/ " + n;
   renderCats();
+  R.frameChanged(); // a new-mark form or half-done Lasso / Polygon belongs to the old batch
+  R.load(d.id);
   await go(Math.min(Math.max(0, idx | 0), Math.max(0, n - 1)), true);
 }
 
@@ -156,7 +159,7 @@ function buildPaths() {
       const d = pathD(poly);
       if (!d) continue;
       const t = poly.types || "";
-      paths.push({ cat: l.category, display: c.display, id: l.id, color: rgb(c.color), path: new Path2D(d),
+      paths.push({ cat: l.category, display: c.display, id: l.id, color: rgb(c.color), path: new Path2D(d), poly,
         verts: poly.vertices.map((p, k) => [p[0], p[1], t[k] === "C"]) });
     }
   }
@@ -200,6 +203,7 @@ function drawNow() {
       if ("filter" in x) x.filter = "none";
     }
     if (pane.id === "paneR" && $("#showLines").checked) drawLines(x, v.s);
+    if ($("#showMarks").checked) R.drawMarks(x, v.s); // review marks, on both panes
   }
 }
 function drawLines(x, s) {
@@ -263,9 +267,44 @@ function renderInfo() {
   $("#cad").innerHTML = f.cad
     ? `<a class="btn" href="${esc(f.cad.url)}" target="_blank" rel="noopener" title="CAD image ${esc(f.cad.file)}">CAD</a>`
     : `<span class="muted">no CAD</span>`;
-  $("#jump").value = f.index + 1; $("#slider").value = f.index + 1;
+  updateNav();
   renderCats();
 }
+
+// ---------- navigation: every image, or only marked ones ("Only marked images") ----------
+function updateNav() { // slider, number box and total
+  if (!S.batch) return;
+  const t = R.navTargets(), n = S.batch.frames.length, i = S.frame ? S.frame.index : 0;
+  $("#jump").value = i + 1;
+  if (t) {
+    $("#slider").max = Math.max(1, t.length);
+    const k = t.indexOf(i);
+    $("#slider").value = k >= 0 ? k + 1 : Math.max(1, t.filter((x) => x < i).length);
+    $("#total").textContent = `/ ${n} · ${t.length} marked`;
+  } else {
+    $("#slider").max = Math.max(1, n); $("#slider").value = i + 1; $("#total").textContent = "/ " + n;
+  }
+}
+function navStep(dir) {
+  const t = R.navTargets();
+  if (!t) return go(S.idx + dir);
+  const next = dir > 0 ? t.find((x) => x > S.idx) : [...t].reverse().find((x) => x < S.idx);
+  if (next === undefined) toast(t.length ? "No more marked images this way" : "No marked images");
+  else go(next);
+}
+function navEdge(last) {
+  const t = R.navTargets();
+  if (!t) return go(last ? S.batch.frames.length - 1 : 0);
+  if (!t.length) return toast("No marked images");
+  go(last ? t[t.length - 1] : t[0]);
+}
+function navJump(num) {
+  const t = R.navTargets();
+  if (!t) return go(num - 1);
+  const x = t.find((v) => v >= num - 1);
+  if (x === undefined) toast("No marked image at or after " + num); else go(x);
+}
+function sliderTarget() { const t = R.navTargets(), v = +$("#slider").value; return t ? t[v - 1] : v - 1; }
 
 async function go(i, fresh) {
   if (!S.batch || !S.batch.frames.length) return;
@@ -276,12 +315,13 @@ async function go(i, fresh) {
   try { f = await api(`/api/frame?id=${encodeURIComponent(S.batch.id)}&i=${i}`); }
   catch (e) { toast("Cannot load image " + (i + 1) + ": " + e.message); return; }
   if (tok !== S.token) return; // a later request won
+  if (i !== S.idx) R.frameChanged();
   S.frame = f; S.idx = i;
   lsSet("idx:" + S.batch.name, i);
   history.replaceState(null, "", `#b=${encodeURIComponent(S.batch.name)}&i=${i + 1}`);
   renderInfo();
   const keep = $("#keepZoom").checked && !fresh;
-  if (S.imgUrl === f.image) { renderLabels(); return; }
+  if (S.imgUrl === f.image) { renderLabels(); R.afterImage(); return; }
   $("#loading").classList.add("on");
   const pending = new Image();
   pending.onload = () => {
@@ -291,6 +331,7 @@ async function go(i, fresh) {
     S.img = pending; S.imgUrl = f.image; S.low = makeLow(pending);
     applyLayout();
     if (!(keep && sameSize)) fit();
+    R.afterImage(); // zoom to a mark picked in the comments panel
     renderLabels(); applyView();
     $("#loading").classList.remove("on");
     preload(i + 1); preload(i - 1);
@@ -321,7 +362,17 @@ function applyLayout() {
   }
   $("#panes").classList.toggle("col", col);
 }
-function relayout() { applyLayout(); fit(); }
+/** After the panes change size: keep a fitted view fitted, else keep the same spot in the middle at the same zoom. */
+function relayout() {
+  const [pw0, ph0] = S.pane || paneSize(), v = S.view; // the size the view was set for (the panes may have changed already)
+  const fitted = !S.W || !v || Math.abs(v.s - Math.min(pw0 / S.W, ph0 / S.H) * 0.98) < 1e-9;
+  const cx = v ? (pw0 / 2 - v.tx) / v.s : 0, cy = v ? (ph0 / 2 - v.ty) / v.s : 0;
+  applyLayout();
+  if (fitted) { fit(); return; }
+  const [pw, ph] = paneSize();
+  S.view = { s: v.s, tx: pw / 2 - cx * v.s, ty: ph / 2 - cy * v.s };
+  applyView();
+}
 function fit() {
   const [pw, ph] = paneSize();
   if (!S.W || !S.H) return;
@@ -330,6 +381,7 @@ function fit() {
   applyView();
 }
 function applyView() {
+  S.pane = paneSize();
   $("#zoomPct").textContent = Math.round(S.view.s * 1000) / 10 + "%";
   draw();
 }
@@ -355,19 +407,26 @@ function setupPanes() {
       zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k));
     }, { passive: false });
     let drag = null;
+    const imgPt = (e) => { const r = pane.getBoundingClientRect(); return [(e.clientX - r.left - S.view.tx) / S.view.s, (e.clientY - r.top - S.view.ty) / S.view.s]; };
     pane.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
+      if (R.pointer("down", pane, e, imgPt(e))) return; // a mark tool took it
       drag = { x: e.clientX, y: e.clientY, tx: S.view.tx, ty: S.view.ty };
       pane.setPointerCapture(e.pointerId); pane.classList.add("drag");
     });
     pane.addEventListener("pointermove", (e) => {
+      if (R.pointer("move", pane, e, imgPt(e))) return;
       if (!drag) { hover(pane, e); return; }
       S.view.tx = drag.tx + e.clientX - drag.x; S.view.ty = drag.ty + e.clientY - drag.y; applyView();
     });
     const end = () => { drag = null; pane.classList.remove("drag"); };
-    pane.addEventListener("pointerup", end); pane.addEventListener("pointercancel", end);
+    pane.addEventListener("pointerup", (e) => { R.pointer("up", pane, e, imgPt(e)); end(); });
+    pane.addEventListener("pointercancel", () => { R.cancelDraw(); end(); });
     pane.addEventListener("pointerleave", () => { $("#tip").hidden = true; if (S.hover) { S.hover = null; draw(); } });
-    pane.addEventListener("dblclick", (e) => { const r = pane.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, 2); });
+    pane.addEventListener("dblclick", (e) => {
+      if (R.tool !== "pan") { R.dblclick(e); return; } // a mark tool is on: no zoom (Polygon: finish it)
+      const r = pane.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, 2);
+    });
   }
   window.addEventListener("resize", relayout);
 }
@@ -402,17 +461,18 @@ function hashState() {
 function wire() {
   $("#batch").onchange = () => { const b = S.batches.find((x) => x.id === $("#batch").value); openBatch(b.id, lsGet("idx:" + b.name, 0)); };
   $("#refresh").onclick = async () => { await api("/api/reload"); preloaded.clear(); await loadBatches(S.batch ? S.batch.id : undefined); toast("Latest labels from Scalabel"); };
-  $("#prev").onclick = () => go(S.idx - 1);
-  $("#next").onclick = () => go(S.idx + 1);
-  $("#slider").oninput = () => { $("#jump").value = $("#slider").value; };
-  $("#slider").onchange = () => go(+$("#slider").value - 1);
-  $("#jump").onkeydown = (e) => { if (e.key === "Enter") { go(+$("#jump").value - 1); $("#jump").blur(); } };
+  $("#prev").onclick = () => navStep(-1);
+  $("#next").onclick = () => navStep(1);
+  $("#slider").oninput = () => { const k = sliderTarget(); if (k !== undefined) $("#jump").value = k + 1; };
+  $("#slider").onchange = () => { const k = sliderTarget(); if (k !== undefined) go(k); };
+  $("#jump").onkeydown = (e) => { if (e.key === "Enter") { navJump(+$("#jump").value); $("#jump").blur(); } };
   $("#search").onchange = () => {
     const q = $("#search").value.trim().toLowerCase();
     if (!q || !S.batch) return;
     const k = S.batch.frames.findIndex((f) => f.short.toLowerCase() === q);
     const j = k >= 0 ? k : S.batch.frames.findIndex((f) => f.name.toLowerCase().includes(q));
-    if (j >= 0) { go(j); $("#search").blur(); } else toast("No image matches " + q);
+    if (j >= 0) { go(j); $("#search").blur(); return; }
+    findLabel($("#search").value.trim());
   };
   $("#cats").onclick = (e) => { const c = e.target.closest(".cat"); if (c) toggleCat(c.dataset.cat); };
   $("#catAll").onclick = () => { S.hidden.clear(); lsSet("hidden", []); renderCats(); applyHidden(); };
@@ -433,15 +493,23 @@ function wire() {
   };
   $("#uploadBtn").onclick = () => $("#csvFile").click();
   $("#csvFile").onchange = () => { const f = $("#csvFile").files[0]; $("#csvFile").value = ""; if (f) uploadCsv(f); };
+  R.init();
   document.addEventListener("keydown", (e) => {
     const t = e.target;
-    if (t.tagName === "INPUT" && t.type !== "checkbox" && t.type !== "range" || t.tagName === "SELECT" || t.isContentEditable) return;
+    if (t.tagName === "INPUT" && t.type !== "checkbox" && t.type !== "range" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === "arrowright" || k === "d") { e.preventDefault(); go(S.idx + 1); }
-    else if (k === "arrowleft" || k === "a") { e.preventDefault(); go(S.idx - 1); }
-    else if (k === "home") go(0);
-    else if (k === "end") go(S.batch.frames.length - 1);
+    if (k === "arrowright" || k === "d") { e.preventDefault(); navStep(1); }
+    else if (k === "arrowleft" || k === "a") { e.preventDefault(); navStep(-1); }
+    else if (k === "home") navEdge(false);
+    else if (k === "end") navEdge(true);
+    else if (k === "escape") { $("#help").hidden = true; if (R.draft) R.closeForm(); else if (R.poly) { R.poly = null; draw(); } else if (R.tool !== "pan") R.setTool("pan"); }
+    else if (k === "enter" && R.poly) { e.preventDefault(); R.polyFinish(); }
+    else if (k === "backspace" && R.poly) { e.preventDefault(); R.polyUndo(); }
+    else if (k === "x") R.setTool("line");
+    else if (k === "k") R.setTool("lasso");
+    else if (k === "y") R.setTool("poly");
+    else if (k === "j") R.toggleComments();
     else if (k === "g") { e.preventDefault(); $("#jump").focus(); $("#jump").select(); }
     else if (k === "f") fit();
     else if (k === "+" || k === "=") zoomCenter(1.4);
@@ -454,7 +522,7 @@ function wire() {
     else if (k === "e") { e.preventDefault(); editGeo(); }
     else if (k === "b") toggleSide();
     else if (k === "v") { const o = ["auto", "row", "col"]; $("#layout").value = o[(o.indexOf($("#layout").value) + 1) % 3]; $("#layout").onchange(); toast("Layout: " + $("#layout").selectedOptions[0].text); }
-    else if (k === "?" || k === "escape") { $("#help").hidden = k === "escape" ? true : !$("#help").hidden; }
+    else if (k === "?") { $("#help").hidden = !$("#help").hidden; }
     else if (/^[1-9]$/.test(k) && S.batch) { const c = S.batch.categories[+k - 1]; if (c) toggleCat(c.name); }
   });
   window.addEventListener("hashchange", () => {
@@ -462,6 +530,20 @@ function wire() {
     if (h.b !== undefined && (!S.batch || h.b !== S.batch.id)) { $("#batch").value = h.b; openBatch(h.b, h.i || 0); }
     else if (h.i !== undefined && h.i !== S.idx) go(h.i);
   });
+}
+/** Find image also takes a label id: go to its image and select its review mark, if any. */
+async function findLabel(id) {
+  // a review mark with that label id first: its line may be gone from Scalabel
+  const mine = R.marks.filter((x) => x.shape.label_id === id && x.index !== null && R.visible(x));
+  if (mine.length) { $("#search").blur(); R.focus(mine[0]); return; }
+  let r;
+  try { r = await api(`/api/find_label?id=${encodeURIComponent(S.batch.id)}&label=${encodeURIComponent(id)}`); }
+  catch (e) { toast("No image or label id matches " + id); return; }
+  $("#search").blur();
+  const m = R.marks.find((x) => x.shape.label_id === id && x.index === r.index && R.visible(x));
+  if (m) { R.focus(m); return; }
+  await go(r.index);
+  toast(`Label ${id} is on this image (no review mark)`);
 }
 function toggleSide() {
   document.body.classList.toggle("noside");

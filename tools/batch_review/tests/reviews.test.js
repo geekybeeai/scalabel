@@ -122,3 +122,41 @@ test("daily backup before first append of the day", () => {
   log.append({ type: "reply", mark: m.id, name: "a", text: "c" }, { pc: "x", now: new Date("2026-12-14T11:00:00Z") });
   assert.equal(fs.readFileSync(bak, "utf8"), before);
 });
+
+test("freehand shapes: closed outlines only (no open strokes, no brush)", () => {
+  const log = new ReviewLog(path.join(tmp(), "r.jsonl"));
+  const sh = (shape) => mk(log, { shape }).code;
+  assert.equal(sh({ kind: "free", closed: false, points: [[0, 0], [5, 0], [5, 5]] }), 400); // Free and Polygon always close
+  assert.equal(sh({ kind: "free", closed: true, points: [[0, 0], [5, 0], [5, 5]] }), 200);
+  assert.equal(sh({ kind: "free", closed: true, points: [[0, 0], [5, 5]] }), 400); // an outline needs 3 points
+  assert.equal(sh({ kind: "free", closed: "yes", points: [[0, 0], [5, 5], [1, 1]] }), 400);
+  assert.equal(sh({ kind: "brush", width: 12, points: [[0, 0], [5, 5]] }), 400); // Brush was removed
+  const m = mk(log, { shape: { kind: "free", closed: true, points: [[0, 0], [5, 0], [5, 5]], extra: 1 } }).mark;
+  assert.deepEqual(m.shape, { kind: "free", closed: true, points: [[0, 0], [5, 0], [5, 5]] });
+});
+
+test("a mark's outline or line is capped at 5000 points", () => {
+  const log = new ReviewLog(path.join(tmp(), "r.jsonl"));
+  const ring = (n) => Array.from({ length: n }, (_, k) => [Math.cos(k), Math.sin(k)]);
+  assert.equal(mk(log, { shape: { kind: "free", closed: true, points: ring(5000) } }).code, 200);
+  assert.equal(mk(log, { shape: { kind: "free", closed: true, points: ring(5001) } }).code, 400);
+  assert.equal(mk(log, { shape: { kind: "line", label_id: "L", category: "c", points: ring(5001) } }).code, 400);
+});
+
+test("a refused shape names the shapes that are allowed", () => {
+  const r = mk(new ReviewLog(path.join(tmp(), "r.jsonl")), { shape: { kind: "brush", width: 3, points: [[0, 0], [1, 1]] } });
+  assert.equal(r.code, 400);
+  assert.match(r.error, /line/); assert.match(r.error, /lasso|polygon/i);
+  assert.doesNotMatch(r.error, /rectangle|circle/);
+});
+
+test("marks made with removed tools (rect, circle, part, free) still load from the log", () => {
+  const f = path.join(tmp(), "r.jsonl"), log = new ReviewLog(f);
+  mk(log, { shape: { kind: "rect", x: 1, y: 1, w: 2, h: 2 } });
+  mk(log, { shape: { kind: "circle", cx: 5, cy: 5, r: 2 } });
+  mk(log, { shape: { kind: "part", label_id: "L", category: "c", points: [[0, 0], [3, 3]] } });
+  mk(log, { shape: { kind: "free", closed: true, points: [[0, 0], [4, 0], [4, 4]] } });
+  const again = new ReviewLog(f); again.load();
+  assert.deepEqual(again.marksFor("p").map((m) => m.shape.kind).sort(), ["circle", "free", "part", "rect"]);
+  assert.equal(again.warnings.length, 0);
+});

@@ -14,7 +14,13 @@ const MAX_NAME = 60, MAX_TEXT = 2000, MAX_WARN = 20;
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const str = (v) => (typeof v === "string" ? v.trim() : "");
 
-/** The shape with only its known fields, or null when it is not a valid mark shape. */
+const MAX_POINTS = 5000; // per line or outline: the log is add-only, so one huge mark would stay forever
+const okPoints = (pts, min) => Array.isArray(pts) && pts.length >= min && pts.length <= MAX_POINTS
+  && pts.every((p) => Array.isArray(p) && p.length >= 2 && isNum(p[0]) && isNum(p[1]));
+
+/** The shape with only its known fields, or null when it is not a valid mark shape.
+ *  New marks are lines and lasso / polygon outlines; rect, circle and part come from tools
+ *  removed on 2026-12-14 and stay valid so older marks keep loading. */
 function cleanShape(s) {
   if (!s || typeof s !== "object") return null;
   if (s.kind === "rect") {
@@ -26,10 +32,13 @@ function cleanShape(s) {
   }
   if (s.kind === "line" || s.kind === "part") {
     const pts = s.points;
-    if (!Array.isArray(pts) || pts.length < 2) return null;
-    if (!pts.every((p) => Array.isArray(p) && p.length >= 2 && isNum(p[0]) && isNum(p[1]))) return null;
-    if (!str(s.label_id)) return null;
+    if (!okPoints(pts, 2) || !str(s.label_id)) return null;
     return { kind: s.kind, label_id: str(s.label_id), category: str(s.category), points: pts.map((p) => [p[0], p[1]]) };
+  }
+  if (s.kind === "free") { // Lasso and Polygon: always a closed outline
+    const pts = s.points;
+    if (s.closed !== true || !okPoints(pts, 3)) return null;
+    return { kind: "free", closed: true, points: pts.map((p) => [p[0], p[1]]) };
   }
   return null;
 }
@@ -72,7 +81,7 @@ class ReviewLog {
       if (!str(line.project) || !str(line.frame)) return { code: 400, error: "project and frame are required" };
       const note = str(line.note);
       if (!note || note.length > MAX_TEXT) return { code: 400, error: `note is required (at most ${MAX_TEXT} characters)` };
-      if (!cleanShape(line.shape)) return { code: 400, error: "not a valid rectangle, circle or line" };
+      if (!cleanShape(line.shape)) return { code: 400, error: "not a valid mark shape (a line, or a lasso / polygon outline)" };
       if (this.marks.has(line.mark)) return { code: 400, error: "mark already exists" };
       return null;
     }

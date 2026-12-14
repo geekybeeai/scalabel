@@ -1,5 +1,5 @@
 "use strict";
-// node --test tools/batch_review/tests
+// node --test tools/batch_review/tests/*.test.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const G = require("../static/geom.js");
@@ -22,12 +22,11 @@ test("flattenPoly: closed appends first point", () => {
   assert.deepEqual(p[p.length - 1], [0, 0]);
 });
 
-test("project and slice", () => {
+test("project", () => {
   const pts = [[0, 0], [10, 0], [10, 10]];
   assert.equal(G.polyLength(pts), 20);
   const a = G.project(pts, [4, 3]);
   assert.equal(a.s, 4); assert.equal(a.dist, 3); assert.deepEqual(a.point, [4, 0]);
-  assert.deepEqual(G.slice(pts, 15, 4), [[4, 0], [10, 0], [10, 5]]);
 });
 
 test("bounds of each kind", () => {
@@ -52,4 +51,27 @@ test("orderMarks: image, then top, then left; numbering", () => {
     { index: 1, shape: r(2, 7) }, { index: null, shape: r(0, 0) }]);
   assert.deepEqual(ms.map((m) => m.num), ["#1.1", "#2.1", "#2.2", "#?.1"]);
   assert.deepEqual(ms.map((m) => m.shape.y), [9, 2, 5, 0]);
+});
+
+test("bounds of a freehand outline", () => {
+  assert.deepEqual(G.bounds({ kind: "free", closed: true, points: [[1, 2], [5, 2], [3, 8]] }), { x: 1, y: 2, w: 4, h: 6 });
+});
+
+test("simplify keeps the shape with fewer points", () => {
+  const pts = []; for (let i = 0; i <= 100; i++) pts.push([i, 0]);
+  assert.deepEqual(G.simplify(pts, 0.5), [[0, 0], [100, 0]]);
+  const corner = [[0, 0], [5, 0.1], [10, 0], [10, 5], [10, 10]];
+  assert.deepEqual(G.simplify(corner, 0.5), [[0, 0], [10, 0], [10, 10]]);
+});
+
+test("hit: which mark is under a point", () => {
+  const sq = { kind: "free", closed: true, points: [[0, 0], [10, 0], [10, 10], [0, 10]] };
+  assert.equal(G.hit(sq, [5, 5], 1), true); // inside a closed outline
+  assert.equal(G.hit(sq, [10.5, 5], 1), true); // on its edge
+  assert.equal(G.hit(sq, [13, 5], 1), false);
+  assert.equal(G.hit({ kind: "line", label_id: "L", points: [[0, 0], [10, 0]] }, [5, 0.5], 1), true); // a line: only near it
+  assert.equal(G.hit({ kind: "line", label_id: "L", points: [[0, 0], [10, 0]] }, [5, 3], 1), false);
+  assert.equal(G.hit({ kind: "rect", x: 0, y: 0, w: 4, h: 4 }, [2, 2], 1), true);
+  assert.equal(G.hit({ kind: "circle", cx: 0, cy: 0, r: 3 }, [3.5, 0], 1), true);
+  assert.equal(G.hit({ kind: "part", points: [[0, 0], [10, 0]] }, [5, 0.8], 1), true);
 });

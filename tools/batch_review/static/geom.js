@@ -1,6 +1,6 @@
 "use strict";
 // Geometry shared by the page (global Geom) and the server (require): Scalabel poly2d lines
-// flattened to points, a stretch of a line, mark bounds, and the comments order.
+// flattened to points, nearest point on a line, mark bounds, hit test, and the comments order.
 var Geom = (function () {
   var STEPS = 16; // straight pieces per cubic Bezier
 
@@ -49,28 +49,6 @@ var Geom = (function () {
     return best;
   }
 
-  function pointAt(pts, s) {
-    var run = 0;
-    for (var i = 1; i < pts.length; i++) {
-      var a = pts[i - 1], b = pts[i], L = seg(a, b);
-      if (run + L >= s) { var k = L > 0 ? (s - run) / L : 0; return [a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])]; }
-      run += L;
-    }
-    var e = pts[pts.length - 1];
-    return [e[0], e[1]];
-  }
-
-  /** The stretch of the line between distances s0 and s1 (either order). */
-  function slice(pts, s0, s1) {
-    var lo = Math.min(s0, s1), hi = Math.max(s0, s1), out = [pointAt(pts, lo)], run = 0;
-    for (var i = 1; i < pts.length; i++) {
-      run += seg(pts[i - 1], pts[i]);
-      if (run > lo && run < hi) out.push([pts[i][0], pts[i][1]]);
-    }
-    out.push(pointAt(pts, hi));
-    return out;
-  }
-
   function bounds(shape) {
     if (shape.kind === "rect") return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
     if (shape.kind === "circle") return { x: shape.cx - shape.r, y: shape.cy - shape.r, w: 2 * shape.r, h: 2 * shape.r };
@@ -79,6 +57,37 @@ var Geom = (function () {
       x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
     });
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+
+  /** Fewer points along the same line (Ramer-Douglas-Peucker): no point moves more than tol. */
+  function simplify(pts, tol) {
+    if (pts.length < 3) return pts.map(function (p) { return [p[0], p[1]]; });
+    var a = pts[0], b = pts[pts.length - 1], far = -1, k = 0;
+    for (var i = 1; i < pts.length - 1; i++) {
+      var d = project([a, b], pts[i]).dist;
+      if (d > far) { far = d; k = i; }
+    }
+    if (far <= tol) return [[a[0], a[1]], [b[0], b[1]]];
+    return simplify(pts.slice(0, k + 1), tol).slice(0, -1).concat(simplify(pts.slice(k), tol));
+  }
+
+  function inside(poly, p) { // even-odd rule
+    var c = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      var a = poly[i], b = poly[j];
+      if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+    }
+    return c;
+  }
+
+  /** Is image point p on the mark (within tol image px)? Areas (rect, circle, closed outline)
+   *  count inside; lines only near the line. */
+  function hit(shape, p, tol) {
+    if (shape.kind === "rect") return p[0] >= shape.x - tol && p[0] <= shape.x + shape.w + tol && p[1] >= shape.y - tol && p[1] <= shape.y + shape.h + tol;
+    if (shape.kind === "circle") return Math.hypot(p[0] - shape.cx, p[1] - shape.cy) <= shape.r + tol;
+    var pts = shape.points || [];
+    if (shape.kind === "free") return inside(pts, p) || project(pts.concat([pts[0]]), p).dist <= tol;
+    return project(pts, p).dist <= tol;
   }
 
   /** How a line/part mark compares with the live label of the same id: "gone" (no label),
@@ -114,7 +123,7 @@ var Geom = (function () {
     return out;
   }
 
-  return { flattenPoly: flattenPoly, polyLength: polyLength, project: project, slice: slice,
-    bounds: bounds, labelState: labelState, orderMarks: orderMarks };
+  return { flattenPoly: flattenPoly, polyLength: polyLength, project: project,
+    bounds: bounds, simplify: simplify, hit: hit, labelState: labelState, orderMarks: orderMarks };
 })();
 if (typeof module !== "undefined") module.exports = Geom;

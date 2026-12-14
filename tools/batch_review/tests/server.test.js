@@ -71,17 +71,18 @@ function fakeScalabel() {
   const exp = { frames: [{ name: "items/a b/854_verification.png", url: "items/a b/854_verification.png", labels: [lab] },
     { name: "items/a b/855_verification.png", url: "items/a b/855_verification.png", labels: [] }],
   config: { categories: [{ name: "curb_road_edge" }, { name: "dashed_white_line" }] } };
-  const calls = { exports: 0 };
+  const calls = { exports: 0, down: false };
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x");
     if (u.pathname === "/getProjectNames") {
       res.end(JSON.stringify(["proj_a", "proj_a_export_x_fix_curb_soft_v2", "zz_test"]));
+    } else if (calls.down) { res.statusCode = 502; res.end("{}"); // Scalabel restarting
     } else if (u.pathname === "/getExport" && u.searchParams.get("project_name") === "proj_a") {
       calls.exports++; res.end(JSON.stringify(exp));
-    } else if (u.pathname === "/items/a%20b/854_verification.png") res.end("PNG1");
+    } else if (u.pathname === "/items/a%20b/854_verification.png") { res.setHeader("Content-Type", "image/png"); res.end("PNG1"); }
     else { res.statusCode = 404; res.end("{}"); }
   });
-  return { srv, calls };
+  return { srv, calls, exp };
 }
 
 function get(port, p) {
@@ -116,8 +117,8 @@ test("server: projects, labels and images from Scalabel; CAD, geo, static, error
     assert.equal(f.geo.lat, 33.5);
     assert.equal(f.cad.file, "Batch_1/854_input.png");
     assert.match(f.scalabel, /project_name=proj_a&task_index=0&item=1$/);
-    assert.equal(f.image, `http://127.0.0.1:${scPort}/items/a%20b/854_verification.png`); // from Scalabel
-    assert.equal((await new Promise((r) => http.get(f.image, (x) => { let t = ""; x.on("data", (c) => { t += c; }); x.on("end", () => r(t)); }))), "PNG1");
+    assert.match(f.image, /^\/scimg\?/); // from Scalabel, passed through this server
+    assert.equal((await get(port, f.image)).body, "PNG1");
     assert.equal(sc.calls.exports, 1); // one /getExport for the batch and its frame (cached)
     assert.equal((await get(port, f.cad.url)).body, "CAD1");
     const f2 = JSON.parse((await get(port, "/api/frame?id=proj_a&i=1")).body);
@@ -259,7 +260,186 @@ test("exact file name wins over the loose match (dash vs underscore)", () => {
   assert.equal(store.geoFor("items/b1/98736-201751_verification.png").lat, 35.3556);
 });
 
-test("page script has no syntax error", () => {
-  const src = fs.readFileSync(path.join(__dirname, "../static/app.js"), "utf8");
-  assert.doesNotThrow(() => new Function(src));
+test("page scripts have no syntax error, and index.html loads them in order", () => {
+  for (const f of ["geom.js", "review.js", "app.js"]) {
+    const src = fs.readFileSync(path.join(__dirname, "../static", f), "utf8");
+    assert.doesNotThrow(() => new Function(src), f);
+  }
+  const html = fs.readFileSync(path.join(__dirname, "../static/index.html"), "utf8");
+  const order = ["geom.js", "review.js", "app.js"].map((f) => html.indexOf(`/static/${f}`));
+  assert.ok(order.every((k) => k > 0) && order[0] < order[1] && order[1] < order[2], String(order));
+});
+
+// ---------- review marks, image pass-through, links for other PCs ----------
+const Geom = require("../static/geom.js");
+
+function getH(port, p, headers) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: "127.0.0.1", port, path: p, headers }, (res) => {
+      const c = []; res.on("data", (x) => c.push(x));
+      res.on("end", () => resolve({ code: res.statusCode, type: res.headers["content-type"], body: Buffer.concat(c).toString() }));
+    }).on("error", reject);
+  });
+}
+
+async function marksServer() {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "br-marks-"));
+  const sc = fakeScalabel();
+  const scPort = await listen(sc.srv);
+  const store = new S.Store({ scalabel_url: `http://localhost:${scPort}`, reviews_file: "rv/reviews.jsonl" }, d);
+  const srv = http.createServer(S.makeHandler(store));
+  const port = await listen(srv);
+  return { d, sc, scPort, store, port, close: () => { srv.close(); sc.srv.close(); } };
+}
+const json = (s) => JSON.stringify(s);
+const L1_POINTS = () => Geom.flattenPoly({ vertices: [[0, 0], [5, 5], [6, 6], [10, 0]], types: "LCCL", closed: false });
+
+test("scalabelBase", () => {
+  assert.equal(S.scalabelBase("http://localhost:8686", "10.0.0.5:8687"), "http://10.0.0.5:8686");
+  assert.equal(S.scalabelBase("http://127.0.0.1:8686/", "pc.lan:8687"), "http://pc.lan:8686");
+  assert.equal(S.scalabelBase("http://sc.lan:8686", "10.0.0.5:8687"), "http://sc.lan:8686");
+  assert.equal(S.scalabelBase("http://localhost:8686", undefined), "http://localhost:8686");
+});
+
+test("links and images use the request host", async () => {
+  const t = await marksServer();
+  try {
+    const f = JSON.parse((await getH(t.port, "/api/frame?id=proj_a&i=0", { Host: "10.0.0.5:8687" })).body);
+    assert.ok(f.scalabel.startsWith(`http://10.0.0.5:${t.scPort}/label?`), f.scalabel);
+    assert.match(f.image, /^\/scimg\?/);
+    const img = await get(t.port, f.image);
+    assert.equal(img.code, 200); assert.equal(img.body, "PNG1"); assert.equal(img.type, "image/png");
+    assert.equal((await get(t.port, "/scimg?p=items/nope.png")).code, 404);
+    assert.equal((await get(t.port, "/scimg")).code, 400);
+  } finally { t.close(); }
+});
+
+test("marks: create via POST, list with index and label_state, kept across reload", async () => {
+  const t = await marksServer();
+  try {
+    const line = { type: "create", project: "proj_a", frame: "items/a b/854_verification.png", name: "Ann", note: "curb too far out",
+      shape: { kind: "line", label_id: "L1", category: "curb_road_edge", points: L1_POINTS() } };
+    assert.equal((await post(t.port, "/api/marks", json(line), "application/json", { "X-Batch-Review": "0" })).code, 403);
+    const a = await post(t.port, "/api/marks", json(line), "application/json");
+    assert.equal(a.code, 200); assert.equal(a.d.mark.pc, "127.0.0.1"); assert.equal(a.d.mark.author, "Ann");
+    const rect = { type: "create", project: "proj_a", frame: "items/a b/855_verification.png", name: "Bo", note: "missing line",
+      shape: { kind: "rect", x: 1, y: 1, w: 5, h: 5 } };
+    assert.equal((await post(t.port, "/api/marks", json(rect), "application/json")).code, 200);
+    assert.equal((await post(t.port, "/api/marks", json({ ...rect, name: "" }), "application/json")).code, 400);
+    assert.equal((await post(t.port, "/api/marks", "{bad", "application/json")).code, 400);
+    const list = JSON.parse((await get(t.port, "/api/marks?id=proj_a")).body);
+    assert.deepEqual(list.marks.map((m) => [m.index, m.label_state, m.shape.kind]), [[0, "same", "line"], [1, null, "rect"]]);
+    assert.ok(fs.existsSync(path.join(t.d, "rv", "reviews.jsonl")));
+    await get(t.port, "/api/reload");
+    assert.equal(JSON.parse((await get(t.port, "/api/marks?id=proj_a")).body).marks.length, 2);
+    assert.equal((await get(t.port, "/api/marks")).code, 400);
+  } finally { t.close(); }
+});
+
+test("label_state", async () => {
+  const t = await marksServer();
+  try {
+    await post(t.port, "/api/marks", json({ type: "create", project: "proj_a", frame: "items/a b/854_verification.png", name: "Ann",
+      note: "x", shape: { kind: "line", label_id: "L1", category: "curb_road_edge", points: L1_POINTS() } }), "application/json");
+    const state = async () => { await get(t.port, "/api/reload"); return JSON.parse((await get(t.port, "/api/marks?id=proj_a")).body).marks[0].label_state; };
+    assert.equal(await state(), "same");
+    t.sc.exp.frames[0].labels[0].poly2d[0].vertices = [[0, 0], [5, 5], [6, 6], [10, 8]];
+    assert.equal(await state(), "changed");
+    t.sc.exp.frames[0].labels = [];
+    assert.equal(await state(), "gone");
+  } finally { t.close(); }
+});
+
+test("mark on a frame not in the export", async () => {
+  const t = await marksServer();
+  try {
+    await post(t.port, "/api/marks", json({ type: "create", project: "proj_a", frame: "items/old/999.png", name: "Ann", note: "x",
+      shape: { kind: "line", label_id: "L1", category: "c", points: [[0, 0], [1, 1]] } }), "application/json");
+    const m = JSON.parse((await get(t.port, "/api/marks?id=proj_a")).body).marks[0];
+    assert.equal(m.index, null); assert.equal(m.label_state, "gone");
+  } finally { t.close(); }
+});
+
+test("find_label", async () => {
+  const t = await marksServer();
+  try {
+    assert.deepEqual(JSON.parse((await get(t.port, "/api/find_label?id=proj_a&label=L1")).body), { index: 0 });
+    assert.equal((await get(t.port, "/api/find_label?id=proj_a&label=zzz")).code, 404);
+  } finally { t.close(); }
+});
+
+test("review log warnings reach /api/batches", async () => {
+  const t = await marksServer();
+  try {
+    fs.mkdirSync(path.join(t.d, "rv"), { recursive: true });
+    fs.writeFileSync(path.join(t.d, "rv", "reviews.jsonl"), "{oops\n");
+    await get(t.port, "/api/reload");
+    const bl = JSON.parse((await get(t.port, "/api/batches")).body);
+    assert.ok(bl.warnings.some((w) => /reviews\.jsonl:1: skipped/.test(w)), bl.warnings.join("\n"));
+  } finally { t.close(); }
+});
+
+test("defaults: Scalabel address and task size when the config leaves them out", () => {
+  const store = new S.Store({}, fs.mkdtempSync(path.join(os.tmpdir(), "br-def-")));
+  assert.equal(store.cfg.scalabel_url, "http://localhost:8686");
+  assert.equal(store.cfg.task_size, 50);
+  assert.equal(store.cfg.host, "0.0.0.0");
+});
+
+test("/scimg passes images only, with nosniff", async () => {
+  const t = await marksServer();
+  try {
+    const ok = await getH(t.port, "/scimg?p=" + encodeURIComponent("items/a b/854_verification.png"));
+    assert.equal(ok.code, 200);
+    assert.equal((await new Promise((r) => http.get({ host: "127.0.0.1", port: t.port, path: "/scimg?p=" + encodeURIComponent("items/a b/854_verification.png") }, (x) => { x.resume(); r(x.headers); }))) ["x-content-type-options"], "nosniff");
+    assert.equal((await get(t.port, "/scimg?p=getProjectNames")).code, 400);
+    assert.equal((await get(t.port, "/scimg?p=" + encodeURIComponent("items/x/page.html"))).code, 400);
+    assert.equal((await get(t.port, "/scimg?p=" + encodeURIComponent("items/x/evil.svg"))).code, 400);
+  } finally { t.close(); }
+});
+
+test("page files are re-checked on every load (an update reaches every browser at once)", async () => {
+  const t = await marksServer();
+  try {
+    const head = (p) => new Promise((r) => http.get({ host: "127.0.0.1", port: t.port, path: p }, (x) => { x.resume(); r(x.headers["cache-control"]); }));
+    assert.equal(await head("/"), "no-cache");
+    assert.equal(await head("/static/app.js"), "no-cache");
+    assert.equal(await head("/static/review.js"), "no-cache");
+  } finally { t.close(); }
+});
+
+test("tool bar: Line, Lasso, Polygon only (Pan, Part, Rect, Circle, Free, Pen, Brush removed)", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../static/index.html"), "utf8");
+  const tools = [...html.matchAll(/data-tool="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(tools, ["line", "lasso", "poly"]);
+});
+
+test("marks: a save larger than 256 KB is refused", async () => {
+  const t = await marksServer();
+  try {
+    const big = { type: "create", project: "proj_a", frame: "items/a b/854_verification.png", name: "Ann", note: "x",
+      shape: { kind: "free", closed: true, points: [[0, 0], [4, 0], [4, 4]] }, pad: "x".repeat(300 * 1024) };
+    const r = await post(t.port, "/api/marks", json(big), "application/json").catch(() => ({ code: 0 }));
+    assert.notEqual(r.code, 200);
+    assert.equal(t.store.reviews.marksFor("proj_a").length, 0);
+  } finally { t.close(); }
+});
+
+test("marks: Scalabel down -> last labels reused; none cached -> labels_known false (no false 'not in project')", async () => {
+  const t = await marksServer();
+  try {
+    await post(t.port, "/api/marks", json({ type: "create", project: "proj_a", frame: "items/a b/854_verification.png", name: "Ann",
+      note: "x", shape: { kind: "free", closed: true, points: [[0, 0], [4, 0], [4, 4]] } }), "application/json");
+    let v = JSON.parse((await get(t.port, "/api/marks?id=proj_a")).body);
+    assert.equal(v.marks[0].index, 0); assert.equal(v.labels_known, true);
+    t.sc.calls.down = true;
+    for (const e of t.store.live.values()) e.t = 0; // the cache has run out
+    v = JSON.parse((await get(t.port, "/api/marks?id=proj_a")).body);
+    assert.equal(v.marks[0].index, 0, "the last labels are reused while Scalabel is down");
+    assert.equal(v.labels_known, true);
+    assert.ok(v.warnings.some((w) => /Scalabel/.test(w)), v.warnings);
+    t.store.live.clear();
+    v = JSON.parse((await get(t.port, "/api/marks?id=proj_a")).body);
+    assert.equal(v.labels_known, false);
+  } finally { t.close(); }
 });

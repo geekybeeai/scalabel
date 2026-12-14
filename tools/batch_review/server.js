@@ -13,11 +13,15 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const https = require("https");
+const os = require("os");
+const { ReviewLog } = require("./reviews.js");
+const Geom = require("./static/geom.js");
 
 const HERE = __dirname;
 const STATIC = path.join(HERE, "static");
 const DEFAULTS = {
-  port: 8687, host: "127.0.0.1", scalabel_url: "http://localhost:8686", task_size: 50,
+  port: 8687, host: "0.0.0.0", // 0.0.0.0: other PCs on the network can open the page
+  scalabel_url: "http://localhost:8686", task_size: 50,
   projects: [], // when not empty: only these Scalabel projects, in this order
   hide_projects: "_fix_|^zz_", // regular expression: projects to leave out of the list
   live_cache_seconds: 30, // how long a project's labels are reused before asking Scalabel again
@@ -26,8 +30,10 @@ const DEFAULTS = {
   // lat/lon typed in on the page is written into the geo_csv file itself. A manual_locations.csv
   // left by an older version is merged into it once and renamed .migrated-<time>.
   manual_csv: "manual_locations.csv",
+  reviews_file: "reviews/reviews.jsonl", // review marks: an add-only log (reviews.js)
 };
 const MAX_UPLOAD = 50 * 1024 * 1024; // bytes
+const MAX_MARK = 256 * 1024; // bytes in one review-mark save
 
 // Scalabel's fixed category colours (app/src/drawable/util.ts CATEGORY_NAME_COLOR_MAP), then
 // its index palette (CATEGORY_COLOR_PALETTE) for any other category.
@@ -74,6 +80,19 @@ function scalabelLink(base, project, index, taskSize) {
   const q = new URLSearchParams({ project_name: project, task_index: String(Math.floor(index / size)),
     item: String((index % size) + 1) });
   return `${String(base).replace(/\/+$/, "")}/label?${q}`;
+}
+
+/** Scalabel's base URL as seen from the browser that sent ``reqHost`` (its Host header): a
+ *  localhost Scalabel is on this machine, so another PC must reach it by the name it used for
+ *  this page. Any other Scalabel address is kept. */
+function scalabelBase(url, reqHost) {
+  const base = String(url).replace(/\/+$/, "");
+  if (!reqHost) return base;
+  let u, h;
+  try { u = new URL(base); h = new URL(`http://${reqHost}`).hostname; } catch (e) { return base; }
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) return base;
+  u.hostname = h;
+  return u.toString().replace(/\/+$/, "");
 }
 
 function mapsLinks(lat, lon) {
@@ -256,6 +275,7 @@ class Store {
     this.live = new Map(); // project -> {t, data}
     this.projects = null; // {t, names}
     this.reload();
+    this.reviews = new ReviewLog(this.resolve(this.cfg.reviews_file || DEFAULTS.reviews_file));
   }
 
   resolve(v) { return v ? path.resolve(this.base, v) : null; }
@@ -272,7 +292,10 @@ class Store {
     if (this.cfg.image_root && !isDir(this.imageRoot)) this.warnings.push(`image_root not found: ${this.imageRoot}`);
     this.live.clear();
     this.projects = null;
+    if (this.reviews) this.reviews.load();
   }
+
+  allWarnings() { return [...this.warnings, ...(this.reviews ? this.reviews.warnings : [])]; }
 
   geoFiles() { return typeof this.cfg.geo_csv === "string" ? [this.cfg.geo_csv] : this.cfg.geo_csv || []; }
   /** Where an uploaded CSV is saved: the first geo_csv file, else image_locations.csv. */
@@ -387,11 +410,14 @@ class Store {
     return names;
   }
 
-  /** A project's labels from Scalabel's /getExport (cached ``live_cache_seconds``). */
+  /** A project's labels from Scalabel's /getExport (cached ``live_cache_seconds``). When Scalabel
+   *  cannot be reached the last labels are reused (``stale`` holds the error) rather than failing. */
   async exportOf(project, fresh) {
     const hit = this.live.get(project), ttl = Number(this.cfg.live_cache_seconds) * 1000;
     if (hit && !fresh && Date.now() - hit.t < ttl) return hit.data;
-    const data = await getJson(this.scalabel("/getExport?" + new URLSearchParams({ project_name: project })), 120000);
+    let data;
+    try { data = await getJson(this.scalabel("/getExport?" + new URLSearchParams({ project_name: project })), 120000); }
+    catch (e) { if (!hit) throw e; hit.stale = e.message; return hit.data; }
     this.live.set(project, { t: Date.now(), data });
     return data;
   }
@@ -421,17 +447,49 @@ class Store {
     const u = String(f.url || f.name || "");
     if (/^https?:\/\//i.test(u)) return u;
     if (this.imageRoot && isFile(inside(this.imageRoot, u) || "")) return "/img?" + new URLSearchParams({ p: u });
-    return this.scalabel("/" + u.replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/"));
+    return "/scimg?" + new URLSearchParams({ p: u }); // through this server: other PCs cannot reach localhost:8686
   }
 
-  async frameView(project, index) {
+  /** Scalabel URL of a frame url (its items folder is served at /items/...). */
+  scalabelItem(u) { return this.scalabel("/" + String(u).replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")); }
+
+  /** The project's review marks, each with ``index`` (its frame's position in the export, null
+   *  when no frame has that name) and, for line / part marks, ``label_state``. */
+  async marksView(project) {
+    let frames = [], warnings = [], labelsKnown = true;
+    try {
+      frames = framesOf(await this.exportOf(project));
+      const hit = this.live.get(project);
+      if (hit && hit.stale) warnings = [`Scalabel: ${hit.stale} (showing the labels from ${new Date(hit.t).toLocaleTimeString()})`];
+    } catch (e) { warnings = [`Scalabel: ${e.message}`]; labelsKnown = false; }
+    const at = new Map();
+    frames.forEach((f, i) => { const n = String(f.name || f.url || ""); if (!at.has(n)) at.set(n, i); });
+    const marks = this.reviews.marksFor(project).map((m) => {
+      const index = at.has(m.frame) ? at.get(m.frame) : null;
+      let label_state = null;
+      if (m.shape.kind === "line" || m.shape.kind === "part") {
+        const f = index === null ? null : frames[index];
+        const lab = f ? (f.labels || []).find((l) => l.id === m.shape.label_id) : null;
+        label_state = frames.length ? Geom.labelState(m.shape, lab || null) : null;
+      }
+      return { ...m, index, label_state };
+    });
+    return { marks, labels_known: labelsKnown, warnings: [...warnings, ...this.reviews.warnings] };
+  }
+
+  /** Position of the first frame that has a label with this id, or -1. */
+  async findLabel(project, labelId) {
+    return framesOf(await this.exportOf(project)).findIndex((f) => (f.labels || []).some((l) => l.id === labelId));
+  }
+
+  async frameView(project, index, reqHost) {
     const frames = framesOf(await this.exportOf(project));
     if (!(index >= 0 && index < frames.length)) return null;
     const f = frames[index], name = String(f.name || f.url || ""), key = norm(name);
     const out = {
       index, count: frames.length, name, image: this.imageUrl(f),
       labels: (f.labels || []).filter((l) => l.poly2d && l.poly2d.length).map(slim),
-      scalabel: scalabelLink(this.cfg.scalabel_url, project, index, Number(this.cfg.task_size) || 50),
+      scalabel: scalabelLink(scalabelBase(this.cfg.scalabel_url, reqHost), project, index, Number(this.cfg.task_size) || 50),
       geo: null, cad: null,
     };
     const g = this.geoFor(name);
@@ -452,22 +510,45 @@ function makeHandler(store) {
     res.end(body);
   };
   const json = (res, obj, code) => send(res, code || 200, JSON.stringify(obj), "application/json");
-  const file = (res, p) => {
+  // cache: images for an hour; the page's own files ("no-cache") are re-checked on every load,
+  // so an updated page reaches every browser at once and its files never mix old and new
+  const file = (res, p, cache) => {
     if (!p || !isFile(p)) return json(res, { error: "not found" }, 404);
     const st = fs.statSync(p);
     res.writeHead(200, { "Content-Type": MIME[path.extname(p).toLowerCase()] || "application/octet-stream",
-      "Content-Length": st.size, "Cache-Control": "max-age=3600" });
+      "Content-Length": st.size, "Cache-Control": cache || "max-age=3600" });
     fs.createReadStream(p).on("error", () => res.destroy()).pipe(res);
+  };
+  const proxy = (res, url) => {
+    const mod = url.startsWith("https:") ? https : http;
+    const up = mod.get(url, (r) => {
+      if (r.statusCode !== 200) { r.resume(); return json(res, { error: "not found" }, 404); }
+      const h = { "Content-Type": r.headers["content-type"] || "application/octet-stream", "Cache-Control": "max-age=3600",
+        "X-Content-Type-Options": "nosniff" };
+      if (r.headers["content-length"]) h["Content-Length"] = r.headers["content-length"];
+      res.writeHead(200, h);
+      r.pipe(res);
+    });
+    up.setTimeout(60000, () => up.destroy(new Error("timeout")));
+    res.on("close", () => up.destroy()); // the browser gave up on the image: free the Scalabel connection
+    up.on("error", (e) => { if (!res.headersSent) json(res, { error: `Scalabel: ${e.message}` }, 502); else res.destroy(); });
   };
   return async (req, res) => {
     let u;
     try { u = new URL(req.url, "http://localhost"); } catch (e) { return json(res, { error: "bad url" }, 400); }
     const q = u.searchParams;
     try {
-      if (req.method === "POST" && u.pathname.startsWith("/api/geo/")) {
+      if (req.method === "POST" && (u.pathname.startsWith("/api/geo/") || u.pathname === "/api/marks")) {
         // the page sends this header; a page on another site cannot (CORS), so it cannot write here
         if (req.headers["x-batch-review"] !== "1") return json(res, { error: "forbidden" }, 403);
-        const body = await readBody(req, MAX_UPLOAD);
+        const body = await readBody(req, u.pathname === "/api/marks" ? MAX_MARK : MAX_UPLOAD);
+        if (u.pathname === "/api/marks") {
+          let b;
+          try { b = JSON.parse(body); } catch (e) { return json(res, { error: "bad JSON" }, 400); }
+          const pc = String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
+          const { code, ...rest } = store.reviews.append(b, { pc });
+          return json(res, rest, code);
+        }
         let r;
         if (u.pathname === "/api/geo/upload") r = store.saveUpload(body, q.get("replace") === "1");
         else if (u.pathname === "/api/geo/set") {
@@ -482,16 +563,16 @@ function makeHandler(store) {
         return json(res, rest, code);
       }
       if (req.method !== "GET") return json(res, { error: "method not allowed" }, 405);
-      if (u.pathname === "/" || u.pathname === "/index.html") return file(res, path.join(STATIC, "index.html"));
-      if (u.pathname.startsWith("/static/")) return file(res, inside(STATIC, decodeURIComponent(u.pathname.slice(8))));
+      if (u.pathname === "/" || u.pathname === "/index.html") return file(res, path.join(STATIC, "index.html"), "no-cache");
+      if (u.pathname.startsWith("/static/")) return file(res, inside(STATIC, decodeURIComponent(u.pathname.slice(8))), "no-cache");
       if (u.pathname === "/api/batches") {
         let names = [], error = null;
         try { names = await store.batches(); } catch (e) { error = `Scalabel not reachable at ${store.cfg.scalabel_url} (${e.message})`; }
         return json(res, { batches: names.map((n) => ({ id: n, name: n, project: n })), error,
-          scalabel_url: store.cfg.scalabel_url, geo_rows: Object.keys(store.geoExact).length,
+          scalabel_url: scalabelBase(store.cfg.scalabel_url, req.headers.host), geo_rows: Object.keys(store.geoExact).length,
           geo_file: path.basename(store.uploadTarget()),
           geo_file_exists: isFile(store.uploadTarget()),
-          cad_images: Object.keys(store.cad).length, warnings: store.warnings });
+          cad_images: Object.keys(store.cad).length, warnings: store.allWarnings() });
       }
       if (u.pathname === "/api/batch") {
         const p = q.get("id");
@@ -499,8 +580,24 @@ function makeHandler(store) {
       }
       if (u.pathname === "/api/frame") {
         const p = q.get("id");
-        const fv = p ? await store.frameView(p, parseInt(q.get("i"), 10)) : null;
+        const fv = p ? await store.frameView(p, parseInt(q.get("i"), 10), req.headers.host) : null;
         return fv ? json(res, fv) : json(res, { error: "no such frame" }, 404);
+      }
+      if (u.pathname === "/api/marks") {
+        const p = q.get("id");
+        return p ? json(res, await store.marksView(p)) : json(res, { error: "no batch given" }, 400);
+      }
+      if (u.pathname === "/api/find_label") {
+        const p = q.get("id"), l = q.get("label");
+        if (!p || !l) return json(res, { error: "batch and label are required" }, 400);
+        const index = await store.findLabel(p, l);
+        return index >= 0 ? json(res, { index }) : json(res, { error: "no such label" }, 404);
+      }
+      if (u.pathname === "/scimg") {
+        const p = q.get("p");
+        // images only: other Scalabel pages must not be served from this page's origin
+        if (!p || !IMAGE_EXT.has(path.extname(p).toLowerCase())) return json(res, { error: "not an image" }, 400);
+        return proxy(res, store.scalabelItem(p));
       }
       if (u.pathname === "/api/reload") { store.reload(); return json(res, { ok: true }); }
       if (u.pathname === "/img") return file(res, inside(store.imageRoot, q.get("p")));
@@ -530,14 +627,20 @@ function main(argv) {
   srv.on("error", (e) => { console.error(e.code === "EADDRINUSE" ? `port ${port} is in use: is Batch Review already running?` : e.message); process.exit(1); });
   srv.listen(port, host, () => {
     console.log(`Batch Review: http://localhost:${port}  (Scalabel ${store.cfg.scalabel_url}, `
-      + `${Object.keys(store.geo).length} lat/lon rows, ${Object.keys(store.cad).length} CAD images)`);
+      + `${Object.keys(store.geo).length} lat/lon rows, ${Object.keys(store.cad).length} CAD images, `
+      + `${store.reviews.marks.size} review marks)`);
+    if (host === "0.0.0.0") {
+      for (const list of Object.values(os.networkInterfaces())) {
+        for (const a of list || []) if ((a.family === "IPv4" || a.family === 4) && !a.internal) console.log(`  from other PCs: http://${a.address}:${port}`);
+      }
+    }
     store.batches().then((n) => console.log(`${n.length} Scalabel projects listed`),
       (e) => console.log(`warning: Scalabel not reachable at ${store.cfg.scalabel_url}: ${e.message}`));
-    for (const w of store.warnings.slice(0, 10)) console.log(`warning: ${w}`);
+    for (const w of store.allWarnings().slice(0, 10)) console.log(`warning: ${w}`);
   });
   return srv;
 }
 
-module.exports = { norm, scalabelLink, parseLatLon, upsertGeoCsv, mapsLinks, parseCsv, readGeoCsv, cadIndex, inside,
+module.exports = { norm, scalabelLink, scalabelBase, parseLatLon, upsertGeoCsv, mapsLinks, parseCsv, readGeoCsv, cadIndex, inside,
   categoryColor, Store, makeHandler };
 if (require.main === module) main(process.argv.slice(2));

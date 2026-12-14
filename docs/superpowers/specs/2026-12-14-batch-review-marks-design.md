@@ -23,9 +23,12 @@ them. The marks are read in 8687 only; no export is needed.
 
 ## Goals
 
-1. **Mark a line**: the whole line, or only part of it.
-2. **Draw a rectangle or a circle** on the image, in a colour no label uses.
-3. **A note on every mark** (line, part of a line, rectangle, circle).
+1. **Mark a line**: the whole line. (Part of a line was built, then removed
+   2026-12-14 at the user's request.)
+2. **Draw around an area** on the image, in a look no label uses: Lasso (hold and
+   draw) or Polygon (click points). (Rectangle, circle and freehand tools were
+   built, tried and removed 2026-12-14 at the user's request; their marks still show.)
+3. **A note on every mark** (line or outline).
 4. **Checkboxes**: "Review marks" shows/hides the marks; "Only marked images"
    makes navigation visit only images that have marks.
 5. **A comments panel** listing the marks of the batch in a proper sequence;
@@ -123,17 +126,37 @@ them. The marks are read in 8687 only; no export is needed.
     (e.g. deleted, or split by the cut tool, which gives new ids). The stored
     points are still drawn either way.
 
+- Freehand (added 2026-12-14 at the user's request). Five tools were tried; the
+  user removed Pen and Brush, asked that Free and Polygon always close, and then
+  removed Free (and Part, Rect, Circle): the tools left are Line, Lasso, Polygon.
+  `rect`, `circle`, `part` and `free` marks made before stay valid: still stored,
+  shown and listed.
+  - `free`: `{kind:"free", closed:true, points:[[x,y]…]}` (3 points or more): a
+    closed outline, always. The server refuses `closed:false` and the old
+    `brush` kind.
+  - Made by Lasso (hold and draw; closes when you let go) and Polygon (click points; clicking the first point,
+    double-click or Enter closes it; Backspace removes the last point).
+  - Strokes are simplified (about 0.5 screen px) before saving; a stroke under
+    about 5 screen px is not saved. Keys: X line, K lasso, Y polygon. With any
+    mark tool on, double-click does not zoom.
+
 ### Marking on the page
 
-- A **Mark** tool selector in the info bar: `Pan` (default) · `Line` · `Part` ·
-  `▭ Rect` · `◯ Circle`. Keys: `Esc` back to Pan; others the builder picks
+- A **Mark** tool selector in the info bar: `Line` · `Lasso` · `⬠ Poly` (changed
+  2026-12-14 at the user's request: Part, Rect, Circle and Free removed after trying
+  them; no Pan button either: clicking the active tool
+  again, or `Esc`, turns marking off). Keys: others the builder picks
   without clashing with existing keys (see README key table).
-- In Pan, the page behaves exactly as today.
+- With no tool on, the page behaves exactly as today.
 - `Line`: click a line (existing hit test) → that whole line is selected.
-- `Part`: click a line once for the start, click the same line again for the end
-  → the stretch between them (along the line) is selected; it shows highlighted
-  after the first click. Clicking another line restarts.
-- `Rect`: drag corner to corner. `Circle`: drag from centre outwards.
+- `Lasso`: hold and draw around the area; it closes when the button is let go.
+- `Poly`: click point by point; clicking the first point, double-click or Enter
+  closes it (3 points or more); Backspace removes the last point; Esc cancels.
+  Dragging still moves the image while placing points.
+- With no tool on, clicking a mark selects it and opens the comments panel at it
+  (listed even if the Open / Fixed filter would hide it).
+- While a new-mark form is open, starting another shape is refused (the typed
+  note would be lost).
 - Marks can be drawn on either pane (both move together); they are drawn on the
   **Annotated** pane, and also on the Original pane (so the raw image under the
   mark can be checked) — *builder may make the Original pane optional*.
@@ -207,10 +230,14 @@ Setup and network
 - [ ] Nothing in `local-data/scalabel` or any export file changes after marking.
 
 Marking
-- [ ] Pan mode behaves exactly as before (drag pans, scroll zooms).
+- [ ] With no tool on, the page behaves exactly as before (drag pans, scroll zooms).
 - [ ] Line: clicking a line selects the whole line.
-- [ ] Part: two clicks on a curved line select only the stretch between them.
-- [ ] Rect and Circle can be drawn on either pane and show on both.
+- [ ] Lasso: an open stroke closes into an outline when the button is let go.
+- [ ] Polygon: clicking the first point, double-click and Enter each close it;
+      Backspace removes the last point; Esc cancels; dragging still pans.
+- [ ] Lasso and Polygon marks can be drawn on either pane and show on both.
+- [ ] Older rect / circle / part marks still show, list and take actions.
+- [ ] Clicking a mark on the image (no tool on) opens the comments panel at it.
 - [ ] Marks are clearly distinct from every label colour, at any zoom.
 - [ ] Save is refused without a Name or without a Note; Cancel saves nothing.
 
@@ -222,6 +249,9 @@ Notes, states, history
 - [ ] Delete hides the mark; "Show deleted" shows it; Restore brings it back;
       history shows both.
 - [ ] Two browsers saving on the same image at the same moment: both actions kept.
+- [ ] Marking Fixed a mark someone else already fixed: refused, and the panel
+      refreshes to show it Fixed.
+- [ ] Scalabel stopped: marks keep their image numbers (last labels reused).
 - [ ] After a server restart every mark, reply and history entry is still there.
 - [ ] A label edited/deleted in Scalabel: the line/part mark stays where it was.
 - [ ] Line/part marks show the label id and category; the id copies with a click.

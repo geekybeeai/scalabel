@@ -7,7 +7,8 @@ A web page for reviewing Scalabel projects one batch (project) at a time, at htt
 - "Open in Scalabel" on the same image;
 - the image's lat / lon (copyable), with Google Maps and Street View links;
 - a link to the image's CAD picture;
-- a checkbox per class, plus line width, opacity and brightness controls.
+- a checkbox per class, plus line width, opacity and brightness controls;
+- **review marks**: mark a whole line, or draw around an area (lasso or polygon), with a note, replies and an Open / Fixed state, listed in a comments panel (see [Recording reviews](#recording-reviews)).
 
 ## Setup (any system: Windows, macOS, Linux)
 
@@ -16,7 +17,7 @@ It needs only **Node.js 16 or newer**, which Scalabel already needs. There is no
 1. Copy the `batch_review` folder anywhere.
 2. Copy `config.example.json` to `config.json` and set `scalabel_url`, the CAD folder and the lat/lon CSV (see below).
 3. Start Scalabel, then run `node server.js` inside the folder.
-4. Open http://localhost:8687.
+4. Open http://localhost:8687. Other PCs on the network use one of the `from other PCs:` addresses it prints.
 
 ```bash
 cd batch_review
@@ -47,7 +48,8 @@ A relative path is resolved from the folder that holds the config file. On Windo
 | `manual_csv` | Only for older versions, which saved typed-in lat/lon to `manual_locations.csv`. If that file exists, its values are merged into the CSV once, and it is renamed `.migrated-<time>`. |
 | `geo_csv` | A CSV file, or a list of them, holding image name, lat and lon (see below). The default is `image_locations.csv` in this folder. |
 | `image_root` | Optional. A local folder the frame urls start from, e.g. `.../local-data`. When it's set and the file is there, the image is read from disk; otherwise it loads from Scalabel. |
-| `port`, `host` | Default `8687` / `127.0.0.1`. Set `host` to `0.0.0.0` to open the page from other machines on the network. |
+| `port`, `host` | Default `8687` / `0.0.0.0`: other machines on the network can open the page. Set `host` to `127.0.0.1` to allow this machine only. |
+| `reviews_file` | The review-marks log, default `reviews/reviews.jsonl` in this folder (see below). |
 
 ## Matching images to CAD images and CSV rows
 
@@ -104,6 +106,9 @@ image_name,latitude,longitude
   | 1 … 9 | toggle a class |
   | B | hide / show the side panel |
   | V | next layout |
+  | J | show / hide the comments panel |
+  | Esc | stop marking (and close a new-mark form) |
+  | X / K / Y | mark a whole line / lasso / polygon (Enter closes a polygon, Backspace removes a point) |
   | ? | help |
 
 - **Mouse:**
@@ -119,8 +124,41 @@ image_name,latitude,longitude
 
 "Open in Scalabel" opens `label?project_name=…&task_index=…&item=…`. The `item` value counts from 1 within the task. The image number is its position in the export, which matches its position in the Scalabel project for an export made from that project.
 
+## Recording reviews
+
+Anyone who opens the page (from this machine or another PC) can mark problems on an image. The marks are kept by this server only: nothing is written into Scalabel or any export.
+
+**Marking.** Pick a tool in the info row (or press its key). Click the tool again, or press **Esc**, to stop marking: then dragging moves the image as before, and clicking a mark selects it.
+
+| Tool | Key | How |
+|---|---|---|
+| Line | X | Click a line: the whole line is marked. |
+| Lasso | K | Hold the button and draw around the area: it closes when you let go. |
+| ⬠ Poly | Y | Click point by point. Click the first point, double-click or press **Enter** to close it (3 points or more); **Backspace** removes the last point; **Esc** cancels. |
+
+Lasso and polygon marks are always closed outlines. While placing polygon points, dragging still moves the image. With no tool on, clicking a mark selects it and opens the comments panel at it (the smallest mark wins where marks overlap). With a mark tool on, double-click does not zoom. Marks made earlier with the removed Part, Rect, Circle and Free tools are still shown and listed.
+
+Lines must be shown (Show lines, and the class ticked) to be picked. After a shape, a form opens: type **your name** and a **note**, then Save (Ctrl+Enter); Esc cancels. The name is asked every time: the page does not remember it.
+
+Marks are white dashed outlines (no label uses that look) on both the Original and the Annotated image, each with its number. Fixed marks are grey; deleted ones (only with Show deleted) faint and dotted.
+
+**Side panel, Review:**
+- **Review marks:** show / hide the marks.
+- **Only marked images:** ◀ ▶, ← →, Home / End, the slider and the number box move only among images with a mark that the comments filter shows. The total reads e.g. `/ 65 · 12 marked`.
+- **Show deleted:** draw and list deleted marks too.
+
+**Comments panel** (Comments button or **J**):
+- Every mark of the batch, in order: image number, then top to bottom on the image. Numbers read `#<image>.<k>`.
+- Filter: Open, Fixed or All.
+- Click an entry to go to its image and zoom to it. Its details show the full note, replies, the buttons and the full **history**: every step with the name, time and computer (network address).
+- **Reply**, **Mark Fixed** / **Reopen**, **Delete** / **Restore** each ask for your name; the text is required for a reply, optional otherwise. Delete only hides a mark.
+- For a line or part mark, the **label id** (as in the hover tooltip) is shown; click it to copy. A warning shows when that line was **changed since marked** or is **no longer in Scalabel**; the mark stays where it was drawn.
+- **Find image** also takes a label id: it goes to that image and selects its mark.
+
+**Where the marks are kept.** `reviews/reviews.jsonl` (setting `reviews_file`), one line per action (create, reply, status, delete, restore). The file is only ever added to, never rewritten, so two people saving at the same moment are both kept, and nothing in the history is lost. Before the first change of each day it is copied to `reviews.jsonl.bak-<date>`. A broken line (e.g. from a power cut) is skipped with a warning; the rest loads. Refresh re-reads it.
+
 ## Tests
 
 ```bash
-node --test tools/batch_review/tests/server.test.js
+node --test tools/batch_review/tests/*.test.js
 ```

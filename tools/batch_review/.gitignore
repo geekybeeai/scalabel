@@ -2,3 +2,5 @@
 *.csv
 *.csv.bak-*
 *.tmp-*
+# review marks (add-only log) and its daily backups
+reviews/
