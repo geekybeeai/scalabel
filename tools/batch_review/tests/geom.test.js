@@ -1,0 +1,55 @@
+"use strict";
+// node --test tools/batch_review/tests
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const G = require("../static/geom.js");
+
+test("flattenPoly: straight L segments unchanged", () => {
+  assert.deepEqual(G.flattenPoly({ vertices: [[0, 0], [10, 0], [10, 10]], types: "LLL", closed: false }),
+    [[0, 0], [10, 0], [10, 10]]);
+});
+
+test("flattenPoly: one cubic -> 17 points ending at the end vertex", () => {
+  const p = G.flattenPoly({ vertices: [[0, 0], [0, 10], [10, 10], [10, 0]], types: "LCCL", closed: false });
+  assert.equal(p.length, 17);
+  assert.deepEqual(p[0], [0, 0]);
+  assert.deepEqual(p[16], [10, 0]);
+  assert.deepEqual(p[8], [5, 7.5]); // cubic midpoint
+});
+
+test("flattenPoly: closed appends first point", () => {
+  const p = G.flattenPoly({ vertices: [[0, 0], [10, 0], [10, 10]], types: "LLL", closed: true });
+  assert.deepEqual(p[p.length - 1], [0, 0]);
+});
+
+test("project and slice", () => {
+  const pts = [[0, 0], [10, 0], [10, 10]];
+  assert.equal(G.polyLength(pts), 20);
+  const a = G.project(pts, [4, 3]);
+  assert.equal(a.s, 4); assert.equal(a.dist, 3); assert.deepEqual(a.point, [4, 0]);
+  assert.deepEqual(G.slice(pts, 15, 4), [[4, 0], [10, 0], [10, 5]]);
+});
+
+test("bounds of each kind", () => {
+  assert.deepEqual(G.bounds({ kind: "rect", x: 1, y: 2, w: 3, h: 4 }), { x: 1, y: 2, w: 3, h: 4 });
+  assert.deepEqual(G.bounds({ kind: "circle", cx: 5, cy: 5, r: 2 }), { x: 3, y: 3, w: 4, h: 4 });
+  assert.deepEqual(G.bounds({ kind: "part", points: [[1, 9], [4, 2]] }), { x: 1, y: 2, w: 3, h: 7 });
+});
+
+test("labelState same / changed / gone", () => {
+  const poly = { vertices: [[0, 0], [10, 0]], types: "LL", closed: false };
+  const shape = { kind: "line", points: [[0, 0], [10, 0]] };
+  assert.equal(G.labelState(shape, { poly2d: [poly] }), "same");
+  assert.equal(G.labelState(shape, { poly2d: [{ ...poly, vertices: [[0, 0], [10, 5]] }] }), "changed");
+  assert.equal(G.labelState(shape, { poly2d: [{ ...poly, vertices: [[0, 0], [20, 0]] }] }), "changed"); // longer
+  assert.equal(G.labelState({ kind: "part", points: [[2, 0], [5, 0]] }, { poly2d: [{ ...poly, vertices: [[0, 0], [20, 0]] }] }), "same");
+  assert.equal(G.labelState(shape, null), "gone");
+});
+
+test("orderMarks: image, then top, then left; numbering", () => {
+  const r = (y, x) => ({ kind: "rect", x, y, w: 1, h: 1 });
+  const ms = G.orderMarks([{ index: 1, shape: r(5, 0) }, { index: 0, shape: r(9, 0) },
+    { index: 1, shape: r(2, 7) }, { index: null, shape: r(0, 0) }]);
+  assert.deepEqual(ms.map((m) => m.num), ["#1.1", "#2.1", "#2.2", "#?.1"]);
+  assert.deepEqual(ms.map((m) => m.shape.y), [9, 2, 5, 0]);
+});
