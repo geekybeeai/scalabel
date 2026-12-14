@@ -104,6 +104,26 @@ button.on { background: var(--accent); border-color: var(--accent); color: #fff;
 .tools button:first-child { border-radius: 4px 0 0 4px; }
 .tools button:last-child { border-radius: 0 4px 4px 0; }
 #panes.marking .pane { cursor: crosshair; }
+.pane.onmark { cursor: pointer; }
+.tlabel { font-size: 12px; margin-left: 6px; margin-right: -2px; }
+.badge { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 8px; background: #fff; color: #000;
+  font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
+.badge[hidden] { display: none; }
+#commentsBtn.on .badge { background: #000; color: #fff; }
+/* what the active mark tool does, over the images */
+#toolHint { position: absolute; z-index: 3; top: 28px; left: 50%; transform: translateX(-50%); max-width: 90%;
+  background: rgba(0,0,0,.82); border: 1px solid #fff; border-radius: 4px; padding: 4px 10px; font-size: 13px;
+  pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#toolHint[hidden] { display: none; }
+#toolHint b { font-weight: 600; }
+#toolHint .k { color: var(--muted); }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; padding: 1px 8px; font-size: 12px; }
+.seg button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button span { color: var(--muted); }
+.seg button.on span { color: inherit; }
+#mCount { margin-left: auto; color: #ffb74d; cursor: help; }
 #markForm { position: fixed; z-index: 13; width: 320px; background: var(--panel); border: 1px solid var(--accent2);
   border-radius: 6px; padding: 8px 10px; box-shadow: 0 6px 24px rgba(0,0,0,.6); display: flex; flex-direction: column; gap: 6px; }
 #markForm[hidden] { display: none; }
@@ -116,9 +136,20 @@ button.on { background: var(--accent); border-color: var(--accent); color: #fff;
 #comments .ch { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 #comments .ch select { padding: 1px 4px; }
 #mList { overflow-y: auto; flex: 1; padding: 4px; }
-.mk { border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px; margin-bottom: 5px; cursor: pointer; background: var(--panel2); }
+.mk { border: 1px solid var(--line); border-left: 3px solid #fff; border-radius: 5px; padding: 5px 7px; margin-bottom: 5px; cursor: pointer; background: var(--panel2); }
+.mk.fixed { border-left-color: #66bb6a; }
+.mk.gone { border-left-color: #ef5350; }
+.ig { display: flex; gap: 6px; align-items: baseline; padding: 8px 2px 3px; color: var(--muted); font-size: 12px; cursor: pointer; }
+.ig:first-child { padding-top: 2px; }
+.ig b { color: var(--text); white-space: nowrap; }
+.ig .fn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ig.cur b::after { content: " (shown)"; color: var(--accent2); font-weight: 400; }
+.ig:hover b { text-decoration: underline; }
+.mempty { color: var(--muted); padding: 10px 6px; line-height: 1.45; }
 .mk:hover { border-color: var(--accent2); }
 .mk.sel { border-color: #fff; }
+.mk.sel.fixed { border-left-color: #66bb6a; }
+.mk.sel.gone { border-left-color: #ef5350; }
 .mk.gone { opacity: .6; }
 .mk .mh { display: flex; gap: 6px; align-items: baseline; }
 .mk .nt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -132,6 +163,8 @@ button.on { background: var(--accent); border-color: var(--accent); color: #fff;
 .mk .tx { white-space: pre-wrap; word-break: break-word; margin: 2px 0; }
 .mk .rp { border-left: 2px solid var(--accent2); padding-left: 6px; margin: 5px 0; font-size: 12px; }
 .mk .acts { display: flex; gap: 5px; margin: 6px 0; flex-wrap: wrap; }
+.mk .acts .danger { margin-left: auto; color: #ef9a9a; }
+.mk .acts .danger:hover { border-color: #ef5350; }
 .mk .acts button, .mk .af button { padding: 1px 8px; font-size: 12px; }
 .mk .af { display: flex; flex-direction: column; gap: 5px; margin: 6px 0; }
 .mk details { margin-top: 4px; font-size: 12px; color: var(--muted); }

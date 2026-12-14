@@ -75,3 +75,14 @@ test("hit: which mark is under a point", () => {
   assert.equal(G.hit({ kind: "circle", cx: 0, cy: 0, r: 3 }, [3.5, 0], 1), true);
   assert.equal(G.hit({ kind: "part", points: [[0, 0], [10, 0]] }, [5, 0.8], 1), true);
 });
+
+test("contentBox: the part of an image that is not black border", () => {
+  const w = 10, h = 8, px = new Uint8ClampedArray(w * h * 4); // all black, opaque
+  for (let k = 3; k < px.length; k += 4) px[k] = 255;
+  const paint = (i, j, v) => { const k = (j * w + i) * 4; px[k] = px[k + 1] = px[k + 2] = v; };
+  assert.equal(G.contentBox(px, w, h), null); // nothing but black: no box
+  paint(2, 3, 120); paint(6, 5, 200); paint(4, 4, 8); // two real pixels, one near-black speck (ignored)
+  assert.deepEqual(G.contentBox(px, w, h), { x: 0.2, y: 0.375, w: 0.5, h: 0.375 }); // fractions of the image, end pixel included
+  const k = (7 * w + 9) * 4; px[k] = 255; px[k + 3] = 0; // a bright but transparent pixel does not count
+  assert.deepEqual(G.contentBox(px, w, h), { x: 0.2, y: 0.375, w: 0.5, h: 0.375 });
+});

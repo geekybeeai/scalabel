@@ -11,6 +11,8 @@ const R = {
   down: null, // pointer-down screen position, to tell a click from a drag
   action: null, // open action form {id, type, to}
   pendingZoom: null,
+  hoverId: null, // the comments-panel entry under the mouse: its mark is highlighted on the image
+  pinned: null, // a mark clicked on the image: listed even when the filter would hide it, until the filter changes
 };
 const KIND_ICON = { rect: "▭", circle: "◯", line: "⌇", part: "⌇½", free: "✎" };
 const KIND_NAME = { rect: "Rectangle", circle: "Circle", line: "Whole line", part: "Part of a line", free: "Freehand outline" };
@@ -25,7 +27,7 @@ R.forFrame = (name) => R.marks.filter((m) => m.frame === name && R.visible(m));
 R.byId = (id) => R.marks.find((m) => m.id === id) || null;
 
 R.load = async function (batchId) {
-  if (R.batchId !== batchId) { R.marks = []; R.selected = null; R.open = null; R.action = null; }
+  if (R.batchId !== batchId) { R.marks = []; R.selected = null; R.open = null; R.action = null; R.pinned = null; }
   R.batchId = batchId;
   let d;
   try { d = await api(`/api/marks?id=${encodeURIComponent(batchId)}`); }
@@ -57,10 +59,26 @@ R.setTool = function (t) {
   $("#panes").classList.toggle("marking", t !== "pan");
   draw();
 };
+/** One line over the images saying what the active tool does and how to stop (shown while a tool is on). */
+R.updateHint = function () {
+  const el = $("#toolHint");
+  let h = "";
+  if (R.tool === "line") h = "<b>Line</b>: click a line to mark the whole line";
+  else if (R.tool === "lasso") h = "<b>Lasso</b>: hold the button and draw around the area; it closes when you let go";
+  else if (R.tool === "poly") {
+    const n = R.poly ? R.poly.pts.length : 0;
+    h = !n ? "<b>Polygon</b>: click to place points around the area (drag moves the image)"
+      : n < 3 ? `<b>Polygon</b>: ${n} point${n > 1 ? "s" : ""}, keep clicking (at least 3) <span class="k">· Backspace removes the last</span>`
+        : `<b>Polygon</b>: ${n} points. Click the first point, double-click or press Enter to close <span class="k">· Backspace removes the last</span>`;
+  }
+  if (h) h += ` <span class="k">· Esc ${R.poly ? "cancels" : "stops marking"}</span>`;
+  if (el.innerHTML !== h) { el.innerHTML = h; el.hidden = !h; }
+};
 R.frameChanged = function () { R.drawing = null; R.poly = null; if (R.draft) R.closeForm(); };
 /** Pointer lost (pointercancel): drop a half-drawn shape. */
 R.cancelDraw = function () { R.down = null; if (R.drawing) { R.drawing = null; draw(); } };
 R.afterImage = function () {
+  R.renderPanel(); // the "(shown)" image group follows the image
   const m = R.pendingZoom;
   if (m && S.frame && m.index === S.idx) { R.pendingZoom = null; R.zoomTo(m); }
 };
@@ -102,7 +120,7 @@ R.pointer = function (type, pane, e, p) {
   if (!click) return false;
   if (R.tool === "line") { R.pickLine(p, e); return false; }
   const m = R.hitMark(p);
-  if (m) { R.select(m.id, true); if ($("#comments").hidden) R.toggleComments(true); } // show its note
+  if (m) { R.pinned = m.id; R.select(m.id, true); if ($("#comments").hidden) R.toggleComments(true); } // show its note
   return false;
 };
 
@@ -183,6 +201,10 @@ function strokeMark(x, s, sh, look, sel) {
     x.strokeStyle = look === "open" ? "rgba(255,255,255,.35)" : "rgba(160,160,160,.3)";
     x.lineWidth = 12 * k / s; x.stroke(path);
   }
+  if (!line && look !== "deleted") { // a light fill shows the area an outline covers
+    x.fillStyle = sel ? "rgba(255,255,255,.11)" : look === "open" ? "rgba(255,255,255,.05)" : "rgba(160,160,160,.04)";
+    x.fill(path);
+  }
   if (look === "open") {
     x.strokeStyle = "rgba(0,0,0,.8)"; x.lineWidth = 4.5 * k / s; x.stroke(path);
     x.setLineDash([8 / s, 5 / s]); x.strokeStyle = "#fff"; x.lineWidth = 2.5 * k / s; x.stroke(path);
@@ -197,10 +219,10 @@ function dot(x, s, q, r) {
   x.beginPath(); x.arc(q[0], q[1], r / s, 0, 2 * Math.PI);
   x.fillStyle = "#fff"; x.fill(); x.lineWidth = 2 / s; x.strokeStyle = "#000"; x.stroke();
 }
-function tag(x, s, text, px, py, sel) {
+function tag(x, s, text, px, py, sel, fixed) {
   x.font = `${(sel ? 14 : 12) / s}px system-ui, sans-serif`;
   const w = x.measureText(text).width, h = (sel ? 18 : 16) / s;
-  x.fillStyle = sel ? "#fff" : "rgba(0,0,0,.75)"; x.fillRect(px, py - h, w + 8 / s, h);
+  x.fillStyle = sel ? "#fff" : fixed ? "rgba(46,125,50,.9)" : "rgba(0,0,0,.75)"; x.fillRect(px, py - h, w + 8 / s, h);
   x.fillStyle = sel ? "#000" : "#fff"; x.fillText(text, px + 4 / s, py - 4 / s);
 }
 R.drawMarks = function (x, s) {
@@ -208,10 +230,10 @@ R.drawMarks = function (x, s) {
   x.save();
   x.globalAlpha = 1; x.lineCap = "round"; x.lineJoin = "round";
   for (const m of R.forFrame(S.frame.name)) {
-    const sel = m.id === R.selected;
+    const sel = m.id === R.selected || m.id === R.hoverId, fixed = m.status === "fixed" && !m.deleted;
     strokeMark(x, s, m.shape, m.deleted ? "deleted" : m.status, sel);
     const b = Geom.bounds(m.shape);
-    tag(x, s, m.num, b.x, b.y - 3 / s, sel);
+    tag(x, s, m.num + (fixed ? " ✓" : ""), b.x, b.y - 3 / s, sel, fixed);
   }
   if (R.draft) strokeMark(x, s, R.draft, "open", true);
   if (R.drawing && R.drawing.pts.length > 1) strokeMark(x, s, { kind: "free", closed: true, points: R.drawing.pts }, "open", false);
@@ -230,12 +252,12 @@ R.openForm = function (shape, e, tool) {
   R.draft = shape;
   R.draftAt = { batch: S.batch.id, project: S.batch.project, frame: S.frame.name };
   const f = $("#markForm");
-  f.innerHTML = `<b>New mark: ${kindName(shape)}${tool && tool !== kindName(shape) ? ` (${tool})` : ""}</b>`
+  f.innerHTML = `<b>New mark on image ${S.idx + 1}: ${kindName(shape)}${tool && tool !== kindName(shape) ? ` (${tool})` : ""}</b>`
     + (shape.label_id ? `<div class="muted small-text">${esc(shape.category)} · ${esc(shape.label_id)}</div>` : "")
     + `<textarea id="mfNote" rows="4" maxlength="2000" placeholder="Note: what is wrong here?"></textarea>`
-    + `<input id="mfName" placeholder="Your name" maxlength="60" autocomplete="off">`
-    + `<div class="row"><button id="mfSave" type="button" class="primary">Save</button><button id="mfCancel" type="button">Cancel</button>`
-    + `<span class="muted small-text">Enter in name or Ctrl+Enter saves · Esc cancels</span></div>`;
+    + `<input id="mfName" placeholder="Your name" maxlength="60" autocomplete="off" list="mNames">`
+    + `<div class="row"><button id="mfSave" type="button" class="primary">Save mark</button><button id="mfCancel" type="button">Cancel</button>`
+    + `<span class="muted small-text">Ctrl+Enter to save, Esc to cancel</span></div>`;
   f.hidden = false;
   const w = f.offsetWidth, h = f.offsetHeight;
   f.style.left = Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX + 12)) + "px";
@@ -285,7 +307,7 @@ function entry(m) {
   if (m.label_state === "gone") tags.push(`<span class="warn">line no longer in Scalabel</span>`);
   if (m.index === null && R.labelsKnown !== false) tags.push(`<span class="warn">image not in this project</span>`);
   if (m.deleted) tags.push(`<span class="del">deleted</span>`);
-  let h = `<div class="mk${sel ? " sel" : ""}${m.deleted ? " gone" : ""}" data-id="${esc(m.id)}">`
+  let h = `<div class="mk ${m.status}${sel ? " sel" : ""}${m.deleted ? " gone" : ""}" data-id="${esc(m.id)}">`
     + `<div class="mh"><b>${esc(m.num)}</b> <span class="ic" title="${kindName(m.shape)}">${kindIcon(m.shape)}</span> `
     + `<span class="nt">${esc(m.note.split("\n")[0])}</span></div>`
     + `<div class="mm">${esc(m.author)} · ${esc(when(m.created))} · <span class="st ${m.status}">${m.status === "fixed" ? "Fixed" : "Open"}</span>`
@@ -301,30 +323,53 @@ function entry(m) {
     h += `<div class="acts"><button type="button" data-act="reply">Reply</button>`
       + (m.status === "open" ? `<button type="button" data-act="status" data-to="fixed">Mark Fixed</button>`
         : `<button type="button" data-act="status" data-to="open">Reopen</button>`)
-      + (m.deleted ? `<button type="button" data-act="restore">Restore</button>` : `<button type="button" data-act="delete">Delete</button>`)
+      + (m.deleted ? `<button type="button" data-act="restore">Restore</button>` : `<button type="button" data-act="delete" class="danger">Delete</button>`)
       + `</div>`;
     if (R.action && R.action.id === m.id) {
       const a = R.action, need = a.type === "reply";
+      const go = { reply: "Send reply", delete: "Delete mark", restore: "Restore mark" }[a.type] || (a.to === "fixed" ? "Mark Fixed" : "Reopen");
       const title = a.type === "reply" ? "Reply" : a.type === "status" ? (a.to === "fixed" ? "Mark Fixed" : "Reopen") : a.type === "delete" ? "Delete" : "Restore";
       h += `<div class="af"><b>${title}</b>`
-        + `<textarea id="afText" rows="3" maxlength="2000" placeholder="${need ? "Reply" : "Comment (optional)"}"></textarea>`
-        + `<input id="afName" placeholder="Your name" maxlength="60" autocomplete="off">`
-        + `<div class="row"><button type="button" data-act="save" class="primary">Save</button><button type="button" data-act="cancel">Cancel</button></div></div>`;
+        + `<textarea id="afText" rows="3" maxlength="2000" placeholder="${need ? "Write a reply" : "Add a comment (optional)"}"></textarea>`
+        + `<input id="afName" placeholder="Your name" maxlength="60" autocomplete="off" list="mNames">`
+        + `<div class="row"><button type="button" data-act="save" class="primary">${go}</button><button type="button" data-act="cancel">Cancel</button></div></div>`;
     }
     h += `<details><summary>History (${m.history.length})</summary>${m.history.map(histLine).join("")}</details></div>`;
   }
   return h + `</div>`;
 }
 R.renderPanel = function () {
-  const list = R.marks.filter((m) => R.matches(m) || (m.id === R.selected && R.visible(m))); // a picked mark is always listed
-  $("#mCount").textContent = `${list.length} mark${list.length === 1 ? "" : "s"}`
-    + (R.warnings.length ? ` · ${R.warnings.length} warning(s)` : "");
+  const f = $("#mFilter").value, live = R.marks.filter(R.visible);
+  const count = { open: live.filter((m) => m.status === "open").length, fixed: live.filter((m) => m.status === "fixed").length, all: live.length };
+  for (const b of document.querySelectorAll("#mSeg [data-f]")) {
+    b.classList.toggle("on", b.dataset.f === f); b.querySelector("span").textContent = count[b.dataset.f];
+  }
+  const open = R.marks.filter((m) => !m.deleted && m.status === "open").length;
+  $("#mBadge").textContent = open; $("#mBadge").hidden = !open;
+  const nImg = new Set(R.marks.filter((m) => m.index !== null && R.matches(m)).map((m) => m.index)).size;
+  $("#markedCount").textContent = nImg ? `(${nImg})` : "";
+  $("#mCount").textContent = R.warnings.length ? `⚠ ${R.warnings.length}` : "";
   $("#mCount").title = R.warnings.join("\n");
+  const names = [...new Set(R.marks.flatMap((m) => m.history.map((h) => h.name)))].sort();
+  $("#mNames").innerHTML = names.map((n) => `<option value="${esc(n)}">`).join("");
+  const list = R.marks.filter((m) => R.matches(m) || (m.id === R.pinned && R.visible(m))); // a mark clicked on the image is always listed
   // typed text is kept across a redraw only for the same action on the same mark
   const key = R.action ? `${R.action.id}|${R.action.type}|${R.action.to || ""}` : null, same = key && key === R.formKey;
   const keepName = same && $("#afName") ? $("#afName").value : "", keepText = same && $("#afText") ? $("#afText").value : "";
-  $("#mList").innerHTML = list.length ? list.map(entry).join("")
-    : `<div class="muted small-text">No ${$("#mFilter").value === "all" ? "" : $("#mFilter").value + " "}marks in this batch.</div>`;
+  let html = "", lastIdx;
+  for (const m of list) { // grouped by image, in image order
+    if (m.index !== lastIdx) {
+      lastIdx = m.index;
+      const fr = m.index === null || !S.batch ? null : S.batch.frames[m.index];
+      html += m.index === null ? `<div class="ig"><b>Not in this project</b></div>`
+        : `<div class="ig${S.frame && m.index === S.idx ? " cur" : ""}" data-go="${m.index}" title="Go to this image">`
+          + `<b>Image ${m.index + 1}</b><span class="fn">${esc(fr ? fr.short : "")}</span></div>`;
+    }
+    html += entry(m);
+  }
+  $("#mList").innerHTML = html || `<div class="mempty">${!R.marks.length
+    ? "No review marks in this batch yet.<br>To mark a problem, pick <b>Line</b>, <b>Lasso</b> or <b>Poly</b> above the images."
+    : `No ${f === "all" ? "" : f + " "}marks to list.${f === "open" ? " Everything here is fixed." : ""}`}</div>`;
   if ($("#afName")) { $("#afName").value = keepName; $("#afText").value = keepText; }
   R.formKey = $("#afName") ? key : null;
 };
@@ -343,6 +388,8 @@ R.focus = async function (m) {
   if (S.img && S.imgUrl === S.frame.image) R.afterImage(); // same image: no load to wait for
 };
 R.panelClick = async function (e) {
+  const g = e.target.closest("[data-go]");
+  if (g) { go(+g.dataset.go); return; }
   const card = e.target.closest(".mk");
   if (!card) return;
   const m = R.byId(card.dataset.id);
@@ -403,7 +450,13 @@ R.init = function () {
     $(id).addEventListener("change", () => { lsSet(id, $(id).checked); R.changed(); });
   }
   { const v = lsGet("mFilter", null); if (v) $("#mFilter").value = v; }
-  $("#mFilter").onchange = () => { lsSet("mFilter", $("#mFilter").value); R.changed(); };
+  $("#mFilter").onchange = () => { lsSet("mFilter", $("#mFilter").value); R.pinned = null; R.changed(); };
+  for (const b of document.querySelectorAll("#mSeg [data-f]")) b.onclick = () => { $("#mFilter").value = b.dataset.f; $("#mFilter").onchange(); };
+  $("#mList").addEventListener("mouseover", (e) => { // the entry under the mouse highlights its mark on the image
+    const c = e.target.closest(".mk"), id = c ? c.dataset.id : null;
+    if (id !== R.hoverId) { R.hoverId = id; draw(); }
+  });
+  $("#mList").addEventListener("mouseleave", () => { if (R.hoverId) { R.hoverId = null; draw(); } });
   for (const b of document.querySelectorAll("[data-tool]")) b.onclick = () => R.setTool(b.dataset.tool);
   $("#commentsBtn").onclick = () => R.toggleComments();
   $("#mList").onclick = R.panelClick;

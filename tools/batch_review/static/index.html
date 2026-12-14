@@ -15,7 +15,7 @@
   <input id="search" list="names" placeholder="Find image…" autocomplete="off">
   <datalist id="names"></datalist>
   <span id="status" class="muted"></span>
-  <button id="commentsBtn" type="button" title="Show / hide the comments panel (J)">Comments</button>
+  <button id="commentsBtn" type="button" title="Show / hide the comments panel (J)">Comments <span id="mBadge" class="badge" title="Open marks in this batch" hidden></span></button>
   <button id="helpBtn" type="button" title="Keyboard shortcuts (?)">?</button>
 </header>
 
@@ -34,8 +34,8 @@
     <label class="sl">Line opacity <input type="range" id="lineO" min="0.2" max="1" step="0.05" value="1"></label>
     <label class="sl">Brightness <input type="range" id="bright" min="0.5" max="2" step="0.05" value="1"></label>
     <h3>Review</h3>
-    <label class="chk"><input type="checkbox" id="showMarks" checked> Review marks</label>
-    <label class="chk"><input type="checkbox" id="onlyMarked"> Only marked images</label>
+    <label class="chk"><input type="checkbox" id="showMarks" checked> Show review marks</label>
+    <label class="chk"><input type="checkbox" id="onlyMarked"> Only marked images <span id="markedCount" class="muted"></span></label>
     <label class="chk"><input type="checkbox" id="showDeleted"> Show deleted</label>
     <h3>Lat / Lon</h3>
     <div id="geoInfo" class="muted small-text"></div>
@@ -52,7 +52,7 @@
       <span id="taskItem" class="muted"></span>
       <span id="geo"></span>
       <span id="cad"></span>
-      <span id="tools" class="tools" title="Mark tools">
+      <span class="tlabel muted">Mark</span><span id="tools" class="tools" title="Mark tools">
         <button type="button" data-tool="line" title="Mark a whole line: click it (X). Click again or Esc to stop marking">Line</button><button type="button" data-tool="lasso" title="Lasso: hold and draw around the area; it closes when you let go (K). Click again or Esc to stop marking">Lasso</button><button type="button" data-tool="poly" title="Polygon: click point by point; click the first point, double-click or press Enter to close it, Backspace removes the last point (Y). Esc cancels">&#11040; Poly</button>
       </span>
       <span class="grow"></span>
@@ -65,6 +65,7 @@
       <div class="pane" id="paneL"><div class="cap">Original</div><canvas aria-label="original image"></canvas></div>
       <div class="pane" id="paneR"><div class="cap">Annotated</div><canvas aria-label="annotated image"></canvas></div>
       <div id="loading">Loading…</div>
+      <div id="toolHint" hidden></div>
     </div>
     <footer id="player">
       <button id="prev" type="button" title="Previous (←)">&#9664;</button>
@@ -76,12 +77,14 @@
   </section>
   <aside id="comments" hidden>
     <div class="ch"><b>Comments</b>
-      <select id="mFilter" title="Which marks to list (also used by Only marked images)"><option value="open">Open</option><option value="fixed">Fixed</option><option value="all">All</option></select>
+      <span id="mSeg" class="seg" title="Which marks to list (also used by Only marked images)"><button type="button" data-f="open">Open <span></span></button><button type="button" data-f="fixed">Fixed <span></span></button><button type="button" data-f="all">All <span></span></button></span>
+      <select id="mFilter" hidden><option value="open">Open</option><option value="fixed">Fixed</option><option value="all">All</option></select>
       <span id="mCount" class="muted"></span></div>
     <div id="mList"></div>
   </aside>
 </div>
 <div id="markForm" hidden></div>
+<datalist id="mNames"></datalist>
 
 <div id="help" hidden>
   <b>Keyboard</b>

@@ -168,6 +168,20 @@ function buildPaths() {
 function renderLabels() { buildPaths(); draw(); }
 function applyHidden() { if (S.hover && S.hidden.has(S.hover.cat)) S.hover = null; draw(); }
 
+/** The picture without its black border, in image pixels (Fit uses it); the whole image if all black. */
+function contentOf(img) {
+  const W = img.naturalWidth, H = img.naturalHeight, k = Math.min(1, 400 / Math.max(W, H));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+  const x = c.getContext("2d");
+  x.drawImage(img, 0, 0, c.width, c.height);
+  let b = null;
+  try { b = Geom.contentBox(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height); } catch (e) { /* unreadable */ }
+  if (!b) return { x: 0, y: 0, w: W, h: H };
+  const pad = 1 / c.width; // one small-copy pixel, so no edge is cut off
+  const x0 = Math.max(0, b.x - pad), y0 = Math.max(0, b.y - pad), x1 = Math.min(1, b.x + b.w + pad), y1 = Math.min(1, b.y + b.h + pad);
+  return { x: x0 * W, y: y0 * H, w: (x1 - x0) * W, h: (y1 - y0) * H };
+}
 function makeLow(img) { // a smaller copy, drawn when zoomed out (fast, and smoother)
   const k = Math.min(1, LOW_MAX / Math.max(img.naturalWidth, img.naturalHeight));
   if (k >= 1) return null;
@@ -182,6 +196,7 @@ function makeLow(img) { // a smaller copy, drawn when zoomed out (fast, and smoo
 let rafD = 0;
 function draw() { cancelAnimationFrame(rafD); rafD = requestAnimationFrame(drawNow); }
 function drawNow() {
+  R.updateHint();
   const dpr = window.devicePixelRatio || 1, v = S.view, bright = +$("#bright").value;
   for (const pane of [$("#paneL"), $("#paneR")]) {
     const cv = pane.querySelector("canvas"), r = pane.getBoundingClientRect();
@@ -328,7 +343,7 @@ async function go(i, fresh) {
     if (tok !== S.token) return;
     const sameSize = pending.naturalWidth === S.W && pending.naturalHeight === S.H;
     S.W = pending.naturalWidth; S.H = pending.naturalHeight;
-    S.img = pending; S.imgUrl = f.image; S.low = makeLow(pending);
+    S.img = pending; S.imgUrl = f.image; S.low = makeLow(pending); S.content = contentOf(pending);
     applyLayout();
     if (!(keep && sameSize)) fit();
     R.afterImage(); // zoom to a mark picked in the comments panel
@@ -356,16 +371,16 @@ function paneSize() { const r = $("#paneL").getBoundingClientRect(); return [r.w
 function applyLayout() {
   const mode = $("#layout").value, p = $("#panes").getBoundingClientRect();
   let col = mode === "col";
-  if (mode === "auto" && S.W && S.H) {
-    const g = 3, row = Math.min((p.width - g) / 2 / S.W, p.height / S.H);
-    col = Math.min(p.width / S.W, (p.height - g) / 2 / S.H) > row;
+  if (mode === "auto" && S.W && S.H) { // whichever shows the picture (without its black border) larger
+    const b = fitBox(), g = 3, row = Math.min((p.width - g) / 2 / b.w, p.height / b.h);
+    col = Math.min(p.width / b.w, (p.height - g) / 2 / b.h) > row;
   }
   $("#panes").classList.toggle("col", col);
 }
 /** After the panes change size: keep a fitted view fitted, else keep the same spot in the middle at the same zoom. */
 function relayout() {
   const [pw0, ph0] = S.pane || paneSize(), v = S.view; // the size the view was set for (the panes may have changed already)
-  const fitted = !S.W || !v || Math.abs(v.s - Math.min(pw0 / S.W, ph0 / S.H) * 0.98) < 1e-9;
+  const fitted = !S.W || !v || Math.abs(v.s - fitView(pw0, ph0).s) < 1e-9;
   const cx = v ? (pw0 / 2 - v.tx) / v.s : 0, cy = v ? (ph0 / 2 - v.ty) / v.s : 0;
   applyLayout();
   if (fitted) { fit(); return; }
@@ -373,11 +388,17 @@ function relayout() {
   S.view = { s: v.s, tx: pw / 2 - cx * v.s, ty: ph / 2 - cy * v.s };
   applyView();
 }
+/** What Fit fits: the picture without its black border (the whole image until that is known). */
+function fitBox() { return S.content && S.content.w > 0 ? S.content : { x: 0, y: 0, w: S.W, h: S.H }; }
+/** The view that shows fitBox() whole and centred in a pane of pw x ph. */
+function fitView(pw, ph) {
+  const b = fitBox(), s = Math.min(pw / b.w, ph / b.h) * 0.98;
+  return { s, tx: (pw - b.w * s) / 2 - b.x * s, ty: (ph - b.h * s) / 2 - b.y * s };
+}
 function fit() {
   const [pw, ph] = paneSize();
   if (!S.W || !S.H) return;
-  const s = Math.min(pw / S.W, ph / S.H) * 0.98;
-  S.view = { s, tx: (pw - S.W * s) / 2, ty: (ph - S.H * s) / 2 };
+  S.view = fitView(pw, ph);
   applyView();
 }
 function applyView() {
@@ -438,8 +459,17 @@ function hover(pane, e) {
   requestAnimationFrame(() => {
     hoverBusy = false;
     const r = pane.getBoundingClientRect();
-    const h = hitTest((e.clientX - r.left - S.view.tx) / S.view.s, (e.clientY - r.top - S.view.ty) / S.view.s);
+    const p = [(e.clientX - r.left - S.view.tx) / S.view.s, (e.clientY - r.top - S.view.ty) / S.view.s];
     const tip = $("#tip");
+    const m = R.tool === "pan" ? R.hitMark(p) : null; // a review mark first: click opens its comment
+    pane.classList.toggle("onmark", !!m);
+    if (m) {
+      tip.textContent = `${m.num}${m.status === "fixed" ? " (Fixed)" : ""}: ${m.note.split("\n")[0]} (${m.author})`;
+      tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 14 + "px"; tip.hidden = false;
+      if (S.hover) { S.hover = null; draw(); }
+      return;
+    }
+    const h = hitTest(p[0], p[1]);
     if (h) {
       tip.textContent = `${h.display} · ${h.id}`;
       tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 14 + "px"; tip.hidden = false;

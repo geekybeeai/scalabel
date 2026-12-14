@@ -80,6 +80,22 @@ var Geom = (function () {
     return c;
   }
 
+  /** The box (fractions of the image) holding every pixel that is neither near-black nor
+   *  transparent, i.e. the picture without its black border; null when there is none.
+   *  px is RGBA bytes of a w x h image (e.g. a small copy of it). */
+  function contentBox(px, w, h) {
+    var x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (var j = 0; j < h; j++) {
+      for (var i = 0; i < w; i++) {
+        var k = (j * w + i) * 4;
+        if (px[k + 3] > 10 && px[k] + px[k + 1] + px[k + 2] > 30) {
+          if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j;
+        }
+      }
+    }
+    return x1 < 0 ? null : { x: x0 / w, y: y0 / h, w: (x1 + 1 - x0) / w, h: (y1 + 1 - y0) / h };
+  }
+
   /** Is image point p on the mark (within tol image px)? Areas (rect, circle, closed outline)
    *  count inside; lines only near the line. */
   function hit(shape, p, tol) {
@@ -124,6 +140,6 @@ var Geom = (function () {
   }
 
   return { flattenPoly: flattenPoly, polyLength: polyLength, project: project,
-    bounds: bounds, simplify: simplify, hit: hit, labelState: labelState, orderMarks: orderMarks };
+    bounds: bounds, contentBox: contentBox, simplify: simplify, hit: hit, labelState: labelState, orderMarks: orderMarks };
 })();
 if (typeof module !== "undefined") module.exports = Geom;

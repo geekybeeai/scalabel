@@ -95,7 +95,7 @@ image_name,latitude,longitude
   |---|---|
   | ← / → | previous / next image |
   | G | jump to an image number |
-  | F | fit to window |
+  | F | fit the picture to the window (its black border left out) |
   | + / − | zoom in / out |
   | O | open in Scalabel |
   | M | Google Maps |
@@ -118,7 +118,7 @@ image_name,latitude,longitude
   - Either image can be used; both move together.
 - **More room for the images:**
   - ☰ (or **B**) hides the side panel.
-  - **Layout** (or **V**) switches between side by side and top and bottom. "Auto", the default, picks whichever shows the image larger, so wide strips stack.
+  - **Layout** (or **V**) switches between side by side and top and bottom. "Auto", the default, picks whichever shows the picture larger, so wide strips stack. Fit and Auto go by the picture itself, leaving out the black border around it.
   - **?** lists the keys.
   - Click the lat or lon value to copy it; the Copy button copies both.
 
@@ -138,18 +138,18 @@ Anyone who opens the page (from this machine or another PC) can mark problems on
 
 Lasso and polygon marks are always closed outlines. While placing polygon points, dragging still moves the image. With no tool on, clicking a mark selects it and opens the comments panel at it (the smallest mark wins where marks overlap). With a mark tool on, double-click does not zoom. Marks made earlier with the removed Part, Rect, Circle and Free tools are still shown and listed.
 
-Lines must be shown (Show lines, and the class ticked) to be picked. After a shape, a form opens: type **your name** and a **note**, then Save (Ctrl+Enter); Esc cancels. The name is asked every time: the page does not remember it.
+Lines must be shown (Show lines, and the class ticked) to be picked. After a shape, a form opens: type **your name** and a **note**, then **Save mark** (Ctrl+Enter); Esc cancels. The name is asked every time: the page never fills it in, but the box suggests names already used in this batch. While a tool is on, a line over the images says what it does and how to stop.
 
-Marks are white dashed outlines (no label uses that look) on both the Original and the Annotated image, each with its number. Fixed marks are grey; deleted ones (only with Show deleted) faint and dotted.
+Marks are white dashed outlines with a light fill (no label uses that look) on both the Original and the Annotated image, each with its number. Fixed marks are grey with a green ✓ number; deleted ones (only with Show deleted) faint and dotted. With no tool on, pointing at a mark shows its note; clicking it opens the comments panel at it.
 
 **Side panel, Review:**
-- **Review marks:** show / hide the marks.
-- **Only marked images:** ◀ ▶, ← →, Home / End, the slider and the number box move only among images with a mark that the comments filter shows. The total reads e.g. `/ 65 · 12 marked`.
+- **Show review marks:** show / hide the marks.
+- **Only marked images** (the number of such images in brackets): ◀ ▶, ← →, Home / End, the slider and the number box move only among images with a mark that the comments filter shows. The total reads e.g. `/ 65 · 12 marked`.
 - **Show deleted:** draw and list deleted marks too.
 
 **Comments panel** (Comments button or **J**):
-- Every mark of the batch, in order: image number, then top to bottom on the image. Numbers read `#<image>.<k>`.
-- Filter: Open, Fixed or All.
+- Every mark of the batch, grouped by image (the image on screen is marked "shown"; click a group heading to go there), then top to bottom on the image. Numbers read `#<image>.<k>`. Pointing at an entry highlights its mark on the image.
+- Filter: **Open**, **Fixed** or **All**, each with its count. The Comments button shows the number of open marks.
 - Click an entry to go to its image and zoom to it. Its details show the full note, replies, the buttons and the full **history**: every step with the name, time and computer (network address).
 - **Reply**, **Mark Fixed** / **Reopen**, **Delete** / **Restore** each ask for your name; the text is required for a reply, optional otherwise. Delete only hides a mark.
 - For a line or part mark, the **label id** (as in the hover tooltip) is shown; click it to copy. A warning shows when that line was **changed since marked** or is **no longer in Scalabel**; the mark stays where it was drawn.
