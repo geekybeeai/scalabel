@@ -1157,7 +1157,6 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
           }}
           className={this.props.classes.viewer_button}
           style={{ color: armed ? "#4caf50" : undefined }}
-          edge={"start"}
         >
           <MeasureIcon />
         </IconButton>
