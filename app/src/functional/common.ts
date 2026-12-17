@@ -702,6 +702,10 @@ function getChildLabelIds(
 ): string[] {
   const labelIds: IdType[] = []
   const label = item.labels[labelId]
+  if (label === undefined) {
+    // (already gone: nothing to collect)
+    return labelIds
+  }
   if (label.children.length === 0) {
     labelIds.push(labelId)
   } else {

@@ -31,6 +31,8 @@ export class Hub {
   protected userManager: UserManager
   /** the redis message broker */
   protected publisher: RedisPubSub
+  /** per task, the work on its saved state that is running or waiting */
+  private readonly taskQueues: Map<string, Promise<void>> = new Map()
 
   /**
    * Constructor
@@ -106,7 +108,13 @@ export class Hub {
 
     await this.userManager.registerUser(socket.id, projectName, data.userId)
 
-    const state = await this.projectStore.loadState(projectName, taskId)
+    // (after the edits before it are saved, so a session that connects again
+    // gets a state with all of them)
+    const state = await this.inTaskOrder(
+      projectName,
+      taskId,
+      async () => await this.projectStore.loadState(projectName, taskId)
+    )
     state.session.id = sessionId
     state.task.config.autosave = this.autosave
     state.task.config.bots = this.bots
@@ -121,12 +129,64 @@ export class Hub {
   }
 
   /**
-   * Updates the state with the action, and broadcasts action
+   * Run work on a task's saved state after the work on it that came before.
+   * An edit loads the state, changes it and saves it: two edits at the same
+   * time would start from the same state and the second save would drop the
+   * first edit. That happens whenever edits arrive together, as after a short
+   * network stall.
+   *
+   * @param projectName
+   * @param taskId
+   * @param work
+   */
+  private async inTaskOrder<T>(
+    projectName: string,
+    taskId: string,
+    work: () => Promise<T>
+  ): Promise<T> {
+    const key = `${projectName}/${taskId}`
+    const before = this.taskQueues.get(key) ?? Promise.resolve()
+    const result = before.then(work)
+    // (a failed edit does not stop the ones after it)
+    const done = result.then(
+      () => {},
+      () => {}
+    )
+    this.taskQueues.set(key, done)
+    try {
+      return await result
+    } finally {
+      if (this.taskQueues.get(key) === done) {
+        this.taskQueues.delete(key)
+      }
+    }
+  }
+
+  /**
+   * Updates the state with the action, and broadcasts action. The edits of a
+   * task are saved one at a time, in the order they arrive.
    *
    * @param data
    * @param socket
    */
   public async actionUpdate(
+    data: SyncActionMessageType,
+    socket: SocketServer
+  ): Promise<void> {
+    await this.inTaskOrder(
+      data.projectName,
+      data.taskId,
+      async () => await this.applyActions(data, socket)
+    )
+  }
+
+  /**
+   * Apply one packet of actions to the saved state and answer it
+   *
+   * @param data
+   * @param socket
+   */
+  private async applyActions(
     data: SyncActionMessageType,
     socket: SocketServer
   ): Promise<void> {

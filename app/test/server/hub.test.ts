@@ -1,7 +1,7 @@
 import { cleanup } from "@testing-library/react"
 import _ from "lodash"
 
-import { goToItem } from "../../src/action/common"
+import { deleteLabels, goToItem } from "../../src/action/common"
 import { index2str } from "../../src/common/util"
 import { EventName } from "../../src/const/connection"
 import { serverConfig } from "../../src/server/defaults"
@@ -18,7 +18,9 @@ import {
   RegisterMessageType,
   SyncActionMessageType
 } from "../../src/types/message"
+import { BaseAction } from "../../src/types/action"
 import { StateMetadata } from "../../src/types/project"
+import { State } from "../../src/types/state"
 import { getInitialState, getRandomBox2dAction } from "./util/util"
 
 jest.mock("../../src/server/file_storage")
@@ -88,6 +90,90 @@ beforeEach(() => {
   }
   mockProjectStore.loadStateMetadata = jest.fn().mockImplementation(() => {
     return _.cloneDeep(initialMetadata)
+  })
+})
+
+describe("edits that reach the server together", () => {
+  /** a store whose loads and saves take time, as the real one */
+  function slowStore(): { state: State; saves: number } {
+    const held = { state: getInitialState(sessionId), saves: 0 }
+    let metadata: StateMetadata = { projectName, taskId, actionIds: {} }
+    const later = async (): Promise<void> =>
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    mockProjectStore.loadState = jest.fn().mockImplementation(async () => {
+      const loaded = _.cloneDeep(held.state)
+      await later()
+      return loaded
+    })
+    mockProjectStore.loadStateMetadata = jest
+      .fn()
+      .mockImplementation(async () => {
+        const loaded = _.cloneDeep(metadata)
+        await later()
+        return loaded
+      })
+    mockProjectStore.saveState = jest
+      .fn()
+      .mockImplementation(
+        async (state: State, _p: string, _t: string, meta: StateMetadata) => {
+          await later()
+          held.state = state
+          metadata = meta
+          held.saves += 1
+        }
+      )
+    return held
+  }
+
+  const send = async (action: BaseAction, id: string): Promise<void> =>
+    await hub.actionUpdate(
+      {
+        projectName,
+        taskId,
+        sessionId,
+        actions: { actions: [action], id },
+        bot: false
+      },
+      mockSocket
+    )
+
+  test("none is lost, and each is confirmed", async () => {
+    const held = slowStore()
+    await Promise.all(
+      ["a", "b", "c"].map(async (id) => await send(getRandomBox2dAction(), id))
+    )
+    expect(Object.keys(held.state.task.items[0].labels)).toHaveLength(3)
+    const confirmed = mockSocket.emit.mock.calls.map((c) => c[1].actions.id)
+    expect(confirmed).toEqual(["a", "b", "c"])
+  })
+
+  test("a line added and deleted at once does not stop the edits", async () => {
+    const held = slowStore()
+    const add = getRandomBox2dAction()
+    const labelId = add.labels[0][0].id
+    await Promise.all([
+      send(add, "add"),
+      send(deleteLabels([0], [[labelId]]), "delete"),
+      send(deleteLabels([0], [[labelId]]), "delete again"),
+      send(getRandomBox2dAction(), "next")
+    ])
+    expect(Object.keys(held.state.task.items[0].labels)).toHaveLength(1)
+    const confirmed = mockSocket.emit.mock.calls.map((c) => c[1].actions.id)
+    expect(confirmed).toEqual(["add", "delete", "delete again", "next"])
+  })
+
+  test("an edit that fails does not stop the ones after it", async () => {
+    const held = slowStore()
+    const good = mockProjectStore.saveState
+    mockProjectStore.saveState = jest
+      .fn()
+      .mockRejectedValueOnce(new Error("store away"))
+      .mockImplementation(good)
+    const first = send(getRandomBox2dAction(), "fails")
+    const second = send(getRandomBox2dAction(), "works")
+    await expect(first).rejects.toThrow("store away")
+    await second
+    expect(Object.keys(held.state.task.items[0].labels)).toHaveLength(1)
   })
 })
 

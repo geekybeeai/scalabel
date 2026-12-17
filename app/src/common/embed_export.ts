@@ -1,3 +1,5 @@
+import { convertStateToExport } from "../server/export"
+import { DatasetExport } from "../types/export"
 import Session from "./session"
 
 /** The embedded edit session's current lines, as the parent page receives them. */
@@ -62,25 +64,78 @@ export async function waitForSaved(timeoutMs = SAVE_WAIT_MS): Promise<void> {
 }
 
 /**
+ * The editor's own lines in the server's export format (listeners.ts
+ * buildProjectExport): what the user sees, with every edit, whether or not it
+ * reached the server.
+ */
+export function editorExport(): DatasetExport {
+  const state = Session.store.getState().present
+  const config = state.task.config
+  const dataset: DatasetExport = {
+    frames: convertStateToExport(state),
+    config: {
+      attributes: config.attributes ?? [],
+      categories: config.treeCategories ?? []
+    }
+  }
+  if (config.datasetInfoJson !== undefined) {
+    dataset.info = JSON.parse(config.datasetInfoJson)
+  }
+  // (as the server's answer arrives: plain JSON, without undefined values)
+  return JSON.parse(JSON.stringify(dataset)) as DatasetExport
+}
+
+/**
+ * How many lines each frame of an export holds; null when it has no frames
+ *
+ * @param dataset
+ */
+function lineCounts(dataset: Partial<DatasetExport> | null): string | null {
+  const frames = dataset?.frames
+  return Array.isArray(frames)
+    ? frames.map((f) => f.labels?.length ?? 0).join(",")
+    : null
+}
+
+/**
  * Read the embedded session's current lines from the server's saved state
  * (/getExport), the copy the parent page saves or turns. Edits still on their
  * way to the server (a vertex moved just before the click, or queued while
  * the socket was down) are waited for first, so the export holds them.
  *
- * @throws when the edits do not reach the server in time, or the server
- * cannot give the export
+ * When the server cannot confirm the edits in time, or cannot give the export
+ * (its session is gone: it then answers with an empty one), the editor hands
+ * over its own lines instead: they hold every edit, and the user is never left
+ * with edits that cannot be saved, or with an empty drawing.
+ *
+ * @param timeoutMs longest wait for pending edits
  */
-export async function fetchEmbedExport(): Promise<EmbedExport> {
-  await waitForSaved()
+export async function fetchEmbedExport(
+  timeoutMs = SAVE_WAIT_MS
+): Promise<EmbedExport> {
   const projectName = Session.store.getState().present.task.config.projectName
   const sessionId = projectName.replace(/^embed_/, "")
-  const resp = await fetch(
-    `./getExport?project_name=${encodeURIComponent(projectName)}`
-  )
-  if (!resp.ok) {
-    throw new Error(`getExport returned ${resp.status}`)
+  try {
+    await waitForSaved(timeoutMs)
+    const resp = await fetch(
+      `./getExport?project_name=${encodeURIComponent(projectName)}`
+    )
+    if (!resp.ok) {
+      throw new Error(`getExport returned ${resp.status}`)
+    }
+    const annotations: Partial<DatasetExport> = await resp.json()
+    if (lineCounts(annotations) !== lineCounts(editorExport())) {
+      throw new Error("the server's lines are not the editor's")
+    }
+    return { sessionId, annotations }
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[embed] the server's copy is not used (${(err as Error).message}); ` +
+        "saving the editor's own lines"
+    )
+    return { sessionId, annotations: editorExport() }
   }
-  return { sessionId, annotations: await resp.json() }
 }
 
 /*
