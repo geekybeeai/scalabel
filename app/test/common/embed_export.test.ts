@@ -1,6 +1,5 @@
 import {
   claimEmbedAction,
-  editorExport,
   fetchEmbedExport,
   isEmbedActionBusy,
   onEmbedActionBusyChange,
@@ -90,51 +89,37 @@ describe("fetchEmbedExport", () => {
     Session.store.dispatch(action)
   }
 
-  test("uses the server's copy when every edit is confirmed", async () => {
+  test("hands over the editor's own lines, never the server's copy", async () => {
     sessionWithOneLine()
-    const server = editorExport()
-    window.fetch = jest
-      .fn()
-      .mockResolvedValue({ ok: true, json: async () => server })
-    const got = await fetchEmbedExport(50)
-    expect(got.annotations).toBe(server)
-  })
-
-  test("saves the editor's own lines when an edit is never confirmed", async () => {
-    sessionWithOneLine()
-    setEmbedSynchronizer({ numActionsPendingSave: 1, actionQueue: [] })
+    setEmbedSynchronizer({ numActionsPendingSave: 0, actionQueue: [] })
     window.fetch = jest.fn()
     const got = await fetchEmbedExport(50)
     expect(window.fetch).not.toBeCalled()
+    expect(got.pending).toBe(false)
     expect(drawn(got.annotations)?.poly2d?.[0].vertices).toEqual([
       [10, 20],
       [300, 20]
     ])
   })
 
-  test("and when the server answers with an empty drawing", async () => {
+  test("says so when an edit is never confirmed, and still saves it", async () => {
     sessionWithOneLine()
-    const empty = editorExport()
-    empty.frames[0].labels = []
-    for (const answer of [{ frames: [], config: {} }, empty, {}]) {
-      window.fetch = jest
-        .fn()
-        .mockResolvedValue({ ok: true, json: async () => answer })
-      const got = await fetchEmbedExport(50)
-      expect(drawn(got.annotations)).toBeDefined()
-    }
+    setEmbedSynchronizer({ numActionsPendingSave: 1, actionQueue: [] })
+    const got = await fetchEmbedExport(50)
+    expect(got.pending).toBe(true)
+    expect(drawn(got.annotations)).toBeDefined()
   })
 
-  test("and when the server's session is gone", async () => {
+  test("an editor copy that cannot be read is an error for the caller", async () => {
     sessionWithOneLine()
-    window.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => {
-        throw new Error("Unexpected end of JSON input")
-      }
-    })
-    const got = await fetchEmbedExport(50)
-    expect(drawn(got.annotations)).toBeDefined()
+    const config = Session.store.getState().present.task.config
+    const saved = config.datasetInfoJson
+    ;(config as { datasetInfoJson?: string }).datasetInfoJson = "{not json"
+    try {
+      await expect(fetchEmbedExport(50)).rejects.toThrow()
+    } finally {
+      ;(config as { datasetInfoJson?: string }).datasetInfoJson = saved
+    }
   })
 })
 

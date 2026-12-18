@@ -1,7 +1,11 @@
 import { cleanup } from "@testing-library/react"
 import _ from "lodash"
 
-import { deleteLabels, goToItem } from "../../src/action/common"
+import {
+  changeLabelProps,
+  deleteLabels,
+  goToItem
+} from "../../src/action/common"
 import { index2str } from "../../src/common/util"
 import { EventName } from "../../src/const/connection"
 import { serverConfig } from "../../src/server/defaults"
@@ -174,6 +178,40 @@ describe("edits that reach the server together", () => {
     await expect(first).rejects.toThrow("store away")
     await second
     expect(Object.keys(held.state.task.items[0].labels)).toHaveLength(1)
+  })
+
+  test("a storage call that never settles does not freeze the task", async () => {
+    const held = slowStore()
+    const good = mockProjectStore.loadState
+    mockProjectStore.loadState = jest
+      .fn()
+      .mockImplementationOnce(async () => await new Promise(() => {}))
+      .mockImplementation(good)
+    const before = hub.taskWorkTimeoutMs
+    hub.taskWorkTimeoutMs = 100
+    try {
+      const hung = send(getRandomBox2dAction(), "hangs")
+      const next = send(getRandomBox2dAction(), "next")
+      await expect(hung).rejects.toThrow("given up")
+      await next
+      expect(Object.keys(held.state.task.items[0].labels)).toHaveLength(1)
+      const confirmed = mockSocket.emit.mock.calls.map((c) => c[1].actions.id)
+      expect(confirmed).toEqual(["next"])
+    } finally {
+      hub.taskWorkTimeoutMs = before
+    }
+  })
+
+  test("an edit to a line deleted meanwhile is left out, its packet still confirmed", async () => {
+    const held = slowStore()
+    const add = getRandomBox2dAction()
+    const labelId = add.labels[0][0].id
+    await send(add, "add")
+    await send(deleteLabels([0], [[labelId]]), "delete")
+    await send(changeLabelProps(0, labelId, { category: [1] }), "change")
+    expect(Object.keys(held.state.task.items[0].labels)).toHaveLength(0)
+    const confirmed = mockSocket.emit.mock.calls.map((c) => c[1].actions.id)
+    expect(confirmed).toEqual(["add", "delete", "change"])
   })
 })
 

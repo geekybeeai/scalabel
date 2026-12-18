@@ -15,6 +15,39 @@ import { SocketServer } from "./socket_interface"
 import { UserManager } from "./user_manager"
 import { initSessionId, updateStateTimestamp } from "./util"
 
+/** Longest time one piece of work on a task's saved state may take (ms). */
+export const TASK_WORK_TIMEOUT_MS = 30000
+
+/**
+ * The promise's result, or an error when it has not settled within ms
+ *
+ * @param promise
+ * @param ms
+ * @param what
+ */
+async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  what: string
+): Promise<T> {
+  return await new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`work on ${what} took over ${ms} ms: given up`)),
+      ms
+    )
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
+
 /**
  * Wraps socket.io handlers for saving, loading, and synchronization
  */
@@ -33,6 +66,8 @@ export class Hub {
   protected publisher: RedisPubSub
   /** per task, the work on its saved state that is running or waiting */
   private readonly taskQueues: Map<string, Promise<void>> = new Map()
+  /** longest time one piece of work on a task's saved state may take (ms) */
+  public taskWorkTimeoutMs = TASK_WORK_TIMEOUT_MS
 
   /**
    * Constructor
@@ -135,6 +170,15 @@ export class Hub {
    * first edit. That happens whenever edits arrive together, as after a short
    * network stall.
    *
+   * The order holds inside one server process only: the queue is kept in
+   * memory. Several processes sharing Redis would need a lock per task in
+   * Redis (or a compare-and-set on a state version); we run one process.
+   *
+   * Each piece of work may take taskWorkTimeoutMs at most: then it is
+   * given up (its caller gets an error) and the work after it goes on, so
+   * one storage call that never settles cannot freeze the task. The given-up
+   * call is not cancelled; if it settles later, it settles unseen.
+   *
    * @param projectName
    * @param taskId
    * @param work
@@ -146,7 +190,9 @@ export class Hub {
   ): Promise<T> {
     const key = `${projectName}/${taskId}`
     const before = this.taskQueues.get(key) ?? Promise.resolve()
-    const result = before.then(work)
+    const result = before.then(
+      async () => await withTimeout(work(), this.taskWorkTimeoutMs, key)
+    )
     // (a failed edit does not stop the ones after it)
     const done = result.then(
       () => {},

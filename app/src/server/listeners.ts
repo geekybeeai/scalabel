@@ -245,7 +245,9 @@ export class Listeners {
       )
       // Set relevant header and send the exported json file
       res.attachment(exportName)
-      res.end(Buffer.from(exportJson, "binary"), "binary")
+      // (UTF-8: "binary" kept only the low byte of each character, so any
+      // name or value beyond U+00FF came back garbled)
+      res.end(Buffer.from(exportJson, "utf8"))
     } catch (error) {
       // TODO: Be more specific about what this error may be
       Logger.error(error as Error)

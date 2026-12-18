@@ -8,6 +8,11 @@ export interface EmbedExport {
   sessionId: string
   /** the session's lines (Scalabel export) */
   annotations: unknown
+  /**
+   * edits were still on their way to the server when the export was made: the
+   * server's copy of the session is still being written to
+   */
+  pending: boolean
 }
 
 /** What the export needs to know of the Synchronizer: are edits still on their way to the server? */
@@ -86,56 +91,37 @@ export function editorExport(): DatasetExport {
 }
 
 /**
- * How many lines each frame of an export holds; null when it has no frames
+ * The embedded session's lines for the parent page to save or turn: the
+ * editor's own lines, which hold every edit the user made and are what the
+ * user sees. The server's saved copy is not used: it can miss an edit that
+ * never reached it, or that it lost, with nothing to tell (the review of
+ * #11: a moved vertex keeps every line count the same).
  *
- * @param dataset
- */
-function lineCounts(dataset: Partial<DatasetExport> | null): string | null {
-  const frames = dataset?.frames
-  return Array.isArray(frames)
-    ? frames.map((f) => f.labels?.length ?? 0).join(",")
-    : null
-}
-
-/**
- * Read the embedded session's current lines from the server's saved state
- * (/getExport), the copy the parent page saves or turns. Edits still on their
- * way to the server (a vertex moved just before the click, or queued while
- * the socket was down) are waited for first, so the export holds them.
- *
- * When the server cannot confirm the edits in time, or cannot give the export
- * (its session is gone: it then answers with an empty one), the editor hands
- * over its own lines instead: they hold every edit, and the user is never left
- * with edits that cannot be saved, or with an empty drawing.
+ * Edits still on their way to the server are waited for first (at most
+ * `timeoutMs`), so the server's copy holds them too; `pending` says whether
+ * some were still on their way.
  *
  * @param timeoutMs longest wait for pending edits
+ * @throws when the editor's lines cannot be read (the caller reports it)
  */
 export async function fetchEmbedExport(
   timeoutMs = SAVE_WAIT_MS
 ): Promise<EmbedExport> {
   const projectName = Session.store.getState().present.task.config.projectName
   const sessionId = projectName.replace(/^embed_/, "")
+  const annotations = editorExport()
+  let pending = false
   try {
     await waitForSaved(timeoutMs)
-    const resp = await fetch(
-      `./getExport?project_name=${encodeURIComponent(projectName)}`
-    )
-    if (!resp.ok) {
-      throw new Error(`getExport returned ${resp.status}`)
-    }
-    const annotations: Partial<DatasetExport> = await resp.json()
-    if (lineCounts(annotations) !== lineCounts(editorExport())) {
-      throw new Error("the server's lines are not the editor's")
-    }
-    return { sessionId, annotations }
   } catch (err) {
+    pending = true
     // eslint-disable-next-line no-console
     console.warn(
-      `[embed] the server's copy is not used (${(err as Error).message}); ` +
-        "saving the editor's own lines"
+      `[embed] ${(err as Error).message}; the editor's lines are saved, ` +
+        "the server's copy may not have every edit"
     )
-    return { sessionId, annotations: editorExport() }
   }
+  return { sessionId, annotations, pending }
 }
 
 /*

@@ -289,13 +289,23 @@ export function updateStateTimestamp(
 ): [State, number[]] {
   const stateStore = configureStore(state)
 
-  // For each action, update the store
+  // For each action, update the store. An action that cannot be applied (an
+  // edit to a line another session deleted meanwhile) is left out and logged:
+  // the rest of its packet is still saved and acknowledged, so the session
+  // that sent it never waits for an answer that does not come.
   const timestamps = []
   for (const action of actions) {
     const time = Date.now()
     timestamps.push(time)
     action.timestamp = time
-    stateStore.dispatch(action)
+    try {
+      stateStore.dispatch(action)
+    } catch (error) {
+      Logger.warning(
+        `Action ${action.type} could not be applied and is left out: ` +
+          `${(error as Error).message}`
+      )
+    }
   }
 
   return [stateStore.getState().present, timestamps]

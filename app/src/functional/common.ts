@@ -522,6 +522,10 @@ function changeShapesInItem(
 ): ItemType {
   const newShapes = { ...item.shapes }
   shapeIds.forEach((shapeId, index) => {
+    if (newShapes[shapeId] === undefined) {
+      // (its line deleted meanwhile: no shape to change, none made up)
+      return
+    }
     newShapes[shapeId] = updateObject(newShapes[shapeId], shapes[index])
     newShapes[shapeId].id = shapeId
   })
@@ -588,11 +592,15 @@ function changeLabelsInItem(
   const allDeletedShapes: IdType[] = []
   const allChangedShapes: { [key: string]: ShapeType } = {}
   labelIds.forEach((labelId, index) => {
+    const oldLabel = item.labels[labelId]
+    if (oldLabel === undefined) {
+      // (deleted meanwhile, by this session or another: nothing to change)
+      return
+    }
     const children = props[index].children
     if (children !== undefined) {
       props[index].children = children.filter((id) => isValidId(id))
     }
-    const oldLabel = item.labels[labelId]
     const newLabel = updateObject(oldLabel, _.cloneDeep(props[index]))
     newLabels[labelId] = newLabel
     // Find the shapes to change and delete from the old label
@@ -665,6 +673,10 @@ export function changeLabels(
  * @param labelId
  */
 export function getRootLabelId(item: ItemType, labelId: IdType): string {
+  if (item.labels[labelId] === undefined) {
+    // (already gone: its own id, which has nothing under it)
+    return labelId
+  }
   let parent = item.labels[labelId].parent
 
   while (isValidId(parent)) {
