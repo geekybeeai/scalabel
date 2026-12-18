@@ -180,12 +180,16 @@ describe("edits that reach the server together", () => {
     expect(Object.keys(held.state.task.items[0].labels)).toHaveLength(1)
   })
 
-  test("a storage call that never settles does not freeze the task", async () => {
+  test("a storage call that hangs does not freeze the task, nor saves when it settles late", async () => {
     const held = slowStore()
     const good = mockProjectStore.loadState
+    const stale = _.cloneDeep(held.state)
     mockProjectStore.loadState = jest
       .fn()
-      .mockImplementationOnce(async () => await new Promise(() => {}))
+      .mockImplementationOnce(
+        async () =>
+          await new Promise((resolve) => setTimeout(() => resolve(stale), 400))
+      )
       .mockImplementation(good)
     const before = hub.taskWorkTimeoutMs
     hub.taskWorkTimeoutMs = 100
@@ -194,7 +198,10 @@ describe("edits that reach the server together", () => {
       const next = send(getRandomBox2dAction(), "next")
       await expect(hung).rejects.toThrow("given up")
       await next
+      // (the given-up load settles later, with the old state: never saved)
+      await new Promise((resolve) => setTimeout(resolve, 500))
       expect(Object.keys(held.state.task.items[0].labels)).toHaveLength(1)
+      expect(held.saves).toBe(1)
       const confirmed = mockSocket.emit.mock.calls.map((c) => c[1].actions.id)
       expect(confirmed).toEqual(["next"])
     } finally {

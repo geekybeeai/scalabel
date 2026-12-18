@@ -24,17 +24,19 @@ export const TASK_WORK_TIMEOUT_MS = 30000
  * @param promise
  * @param ms
  * @param what
+ * @param onTimeout called when it is given up
  */
 async function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
-  what: string
+  what: string,
+  onTimeout: () => void
 ): Promise<T> {
   return await new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`work on ${what} took over ${ms} ms: given up`)),
-      ms
-    )
+    const timer = setTimeout(() => {
+      onTimeout()
+      reject(new Error(`work on ${what} took over ${ms} ms: given up`))
+    }, ms)
     promise.then(
       (value) => {
         clearTimeout(timer)
@@ -176,22 +178,32 @@ export class Hub {
    *
    * Each piece of work may take taskWorkTimeoutMs at most: then it is
    * given up (its caller gets an error) and the work after it goes on, so
-   * one storage call that never settles cannot freeze the task. The given-up
-   * call is not cancelled; if it settles later, it settles unseen.
+   * one storage call that never settles cannot freeze the task. The work is
+   * told (its `alive` turns false), so if the call settles later it neither
+   * saves nor answers: it would write an old state over the edits after it.
    *
    * @param projectName
    * @param taskId
-   * @param work
+   * @param work called with `alive`: false once the work is given up
    */
   private async inTaskOrder<T>(
     projectName: string,
     taskId: string,
-    work: () => Promise<T>
+    work: (alive: () => boolean) => Promise<T>
   ): Promise<T> {
     const key = `${projectName}/${taskId}`
     const before = this.taskQueues.get(key) ?? Promise.resolve()
+    let givenUp = false
     const result = before.then(
-      async () => await withTimeout(work(), this.taskWorkTimeoutMs, key)
+      async () =>
+        await withTimeout(
+          work(() => !givenUp),
+          this.taskWorkTimeoutMs,
+          key,
+          () => {
+            givenUp = true
+          }
+        )
     )
     // (a failed edit does not stop the ones after it)
     const done = result.then(
@@ -222,7 +234,7 @@ export class Hub {
     await this.inTaskOrder(
       data.projectName,
       data.taskId,
-      async () => await this.applyActions(data, socket)
+      async (alive) => await this.applyActions(data, socket, alive)
     )
   }
 
@@ -231,10 +243,12 @@ export class Hub {
    *
    * @param data
    * @param socket
+   * @param alive false once the work was given up: then nothing is saved or answered
    */
   private async applyActions(
     data: SyncActionMessageType,
-    socket: SocketServer
+    socket: SocketServer,
+    alive: () => boolean = () => true
   ): Promise<void> {
     const projectName = data.projectName
     const taskId = data.taskId
@@ -274,6 +288,9 @@ export class Hub {
         actionIds: actionIdsSaved
       }
 
+      if (!alive()) {
+        return
+      }
       await this.projectStore.saveState(
         newState,
         projectName,
@@ -288,6 +305,9 @@ export class Hub {
       }
     }
 
+    if (!alive()) {
+      return
+    }
     if (taskActions.length > 0) {
       // Broadcast task actions to all other sessions in room
       const taskActionMsg: SyncActionMessageType = _.cloneDeep(data)
