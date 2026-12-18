@@ -1,3 +1,5 @@
+import { convertStateToExport } from "../server/export"
+import { DatasetExport } from "../types/export"
 import Session from "./session"
 
 /** The embedded edit session's current lines, as the parent page receives them. */
@@ -6,6 +8,11 @@ export interface EmbedExport {
   sessionId: string
   /** the session's lines (Scalabel export) */
   annotations: unknown
+  /**
+   * edits were still on their way to the server when the export was made: the
+   * server's copy of the session is still being written to
+   */
+  pending: boolean
 }
 
 /** What the export needs to know of the Synchronizer: are edits still on their way to the server? */
@@ -62,25 +69,59 @@ export async function waitForSaved(timeoutMs = SAVE_WAIT_MS): Promise<void> {
 }
 
 /**
- * Read the embedded session's current lines from the server's saved state
- * (/getExport), the copy the parent page saves or turns. Edits still on their
- * way to the server (a vertex moved just before the click, or queued while
- * the socket was down) are waited for first, so the export holds them.
- *
- * @throws when the edits do not reach the server in time, or the server
- * cannot give the export
+ * The editor's own lines in the server's export format (listeners.ts
+ * buildProjectExport): what the user sees, with every edit, whether or not it
+ * reached the server.
  */
-export async function fetchEmbedExport(): Promise<EmbedExport> {
-  await waitForSaved()
+export function editorExport(): DatasetExport {
+  const state = Session.store.getState().present
+  const config = state.task.config
+  const dataset: DatasetExport = {
+    frames: convertStateToExport(state),
+    config: {
+      attributes: config.attributes ?? [],
+      categories: config.treeCategories ?? []
+    }
+  }
+  if (config.datasetInfoJson !== undefined) {
+    dataset.info = JSON.parse(config.datasetInfoJson)
+  }
+  // (as the server's answer arrives: plain JSON, without undefined values)
+  return JSON.parse(JSON.stringify(dataset)) as DatasetExport
+}
+
+/**
+ * The embedded session's lines for the parent page to save or turn: the
+ * editor's own lines, which hold every edit the user made and are what the
+ * user sees. The server's saved copy is not used: it can miss an edit that
+ * never reached it, or that it lost, with nothing to tell (the review of
+ * #11: a moved vertex keeps every line count the same).
+ *
+ * Edits still on their way to the server are waited for first (at most
+ * `timeoutMs`), so the server's copy holds them too; `pending` says whether
+ * some were still on their way.
+ *
+ * @param timeoutMs longest wait for pending edits
+ * @throws when the editor's lines cannot be read (the caller reports it)
+ */
+export async function fetchEmbedExport(
+  timeoutMs = SAVE_WAIT_MS
+): Promise<EmbedExport> {
   const projectName = Session.store.getState().present.task.config.projectName
   const sessionId = projectName.replace(/^embed_/, "")
-  const resp = await fetch(
-    `./getExport?project_name=${encodeURIComponent(projectName)}`
-  )
-  if (!resp.ok) {
-    throw new Error(`getExport returned ${resp.status}`)
+  const annotations = editorExport()
+  let pending = false
+  try {
+    await waitForSaved(timeoutMs)
+  } catch (err) {
+    pending = true
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[embed] ${(err as Error).message}; the editor's lines are saved, ` +
+        "the server's copy may not have every edit"
+    )
   }
-  return { sessionId, annotations: await resp.json() }
+  return { sessionId, annotations, pending }
 }
 
 /*

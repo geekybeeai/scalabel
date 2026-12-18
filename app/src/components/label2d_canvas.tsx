@@ -37,6 +37,7 @@ import {
   clearMarked,
   isMarked,
   markedCount,
+  markLabels,
   onMarkedChange,
   toggleMarked
 } from "../common/multi_delete_state"
@@ -298,6 +299,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
   private _menuAnchor: { left: number; top: number } | null = null
   /** where the right-click landed (image frame), the marked set's pick-up point */
   private _menuImagePos: Vector2D | null = null
+  /** Whether the last press was the mouse's right button */
+  private _rightPressed: boolean = false
   /** line-type list anchor for the marked set, null while closed */
   private _typeMenuAnchor: { left: number; top: number } | null = null
   /** unsubscribe from delete-segment state changes */
@@ -858,6 +861,7 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
    * @param {MouseEvent} e - event
    */
   public onMouseDown(e: React.MouseEvent<HTMLCanvasElement>): void {
+    this._rightPressed = e.button === 2
     if (e.button !== 0 || this.checkFreeze()) {
       return
     }
@@ -1248,6 +1252,11 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
    * the one-shot cut tool — arming via menu beats cutting at the right-click
    * point because precisely right-clicking a thin polyline is hard.
    *
+   * Ctrl/Cmd + right-click on a line marks it first, as Ctrl/Cmd + click does,
+   * so the menu offers the entries for the marked lines. It only ever adds: a
+   * Mac's Ctrl + click also opens this menu, after its press has already
+   * marked or unmarked the line.
+   *
    * @param {MouseEvent} e - event
    */
   public onContextMenu(e: React.MouseEvent<HTMLCanvasElement>): void {
@@ -1258,7 +1267,37 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     this._menuAnchor = { left: e.clientX, top: e.clientY }
     const pos = this.getMousePos(e)
     this._menuImagePos = this._pointerOutsideImage ? null : pos
+    if (this._rightPressed && (e.ctrlKey || e.metaKey)) {
+      this.markLineAt(pos)
+    }
+    this._rightPressed = false
     this.forceUpdate()
+  }
+
+  /**
+   * Add the line or outline under the cursor to the marked lines.
+   *
+   * @param pos image position
+   */
+  private markLineAt(pos: Vector2D): void {
+    if (
+      this._pointerOutsideImage ||
+      this.state.task.config.tracking ||
+      isMeasureMode() ||
+      this._labelList.isDrawingInProgress()
+    ) {
+      return
+    }
+    const [labelIndex] = this.fetchHandleId(pos)
+    const drawable =
+      labelIndex >= 0 ? this._labelList.labelList[labelIndex] : undefined
+    if (
+      drawable !== undefined &&
+      (drawable.type === LabelTypeName.POLYLINE_2D ||
+        drawable.type === LabelTypeName.POLYGON_2D)
+    ) {
+      markLabels([drawable.labelId])
+    }
   }
 
   /**

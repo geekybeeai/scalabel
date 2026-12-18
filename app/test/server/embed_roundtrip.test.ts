@@ -150,7 +150,7 @@ describe("embed round-trip", () => {
       exportRes
     )
     const exported = JSON.parse(
-      (exportRes.body as Buffer).toString("binary")
+      (exportRes.body as Buffer).toString("utf8")
     ) as { [key: string]: unknown }
     await listeners.closeEditSessionHandler(
       { method: "POST", query: { sessionId: id } } as unknown as Request,
@@ -169,6 +169,15 @@ describe("embed round-trip", () => {
     expect(exported.info).toEqual({ metres_per_px: mpp })
     // frames and config first, as before; info only added after them
     expect(Object.keys(exported)).toEqual(["frames", "config", "info"])
+  })
+
+  test("a name beyond Latin-1 comes back out of the export as it went in", async () => {
+    const info = { metres_per_px: 0.06, street: "Avenida São João 街 ✓" }
+    const { exported } = await openExportClose(
+      "550e8400-e29b-41d4-a716-446655445555",
+      { ...samplePayload.annotations, info }
+    )
+    expect(exported.info).toEqual(info)
   })
 
   test("no usable scale in, no feet (never a guessed scale); info back as it came", async () => {

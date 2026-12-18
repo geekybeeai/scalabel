@@ -53,9 +53,9 @@ export class SaveCloseButton extends React.Component<{}, State> {
   }
 
   /**
-   * Save the current edits via /getExport, postMessage the JSON to the
-   * parent window, then fire-and-forget /closeEditSession to delete the
-   * ephemeral project.
+   * Hand the editor's lines to the parent window, then fire-and-forget
+   * /closeEditSession to delete the ephemeral project (unless edits were still
+   * on their way to the server: the hourly cleanup removes it then).
    */
   private async handleSaveAndClose(): Promise<void> {
     if (this.state.saving || !claimEmbedAction()) {
@@ -65,8 +65,9 @@ export class SaveCloseButton extends React.Component<{}, State> {
 
     let sessionId = ""
     let annotations: unknown = null
+    let pending = false
     try {
-      ;({ sessionId, annotations } = await fetchEmbedExport())
+      ;({ sessionId, annotations, pending } = await fetchEmbedExport())
     } catch (err) {
       // eslint-disable-next-line no-alert
       window.alert(
@@ -83,12 +84,16 @@ export class SaveCloseButton extends React.Component<{}, State> {
       window.location.origin
     )
 
-    void fetch(
-      `./closeEditSession?sessionId=${encodeURIComponent(sessionId)}`,
-      { method: "POST" }
-    ).catch(() => {
-      /* swallow — the cleanup task will catch it */
-    })
+    // (edits still on their way would write the session again after it is
+    // deleted: then the hourly cleanup removes it instead)
+    if (!pending) {
+      void fetch(
+        `./closeEditSession?sessionId=${encodeURIComponent(sessionId)}`,
+        { method: "POST" }
+      ).catch(() => {
+        /* swallow — the cleanup task will catch it */
+      })
+    }
 
     // Leave saving=true and the shared flag taken, so neither button works
     // until the parent closes the modal, which destroys this iframe.
