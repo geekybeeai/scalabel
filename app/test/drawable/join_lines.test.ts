@@ -145,6 +145,33 @@ describe("joining two lines end to end (one dragged onto the other)", () => {
   )
 })
 
+describe("dragging a midpoint adds a vertex", () => {
+  test("the new vertex is kept and the line still reads", () => {
+    const [handler] = initializeTestingObjects()
+    drawHistory.reset()
+    seed("curb", BUMP.slice(0, 3), "LLL")
+    const list = Session.label2dList.labelList
+    const index = list.findIndex((l) => l.labelId === "curb")
+    // (handles: anchor, midpoint, anchor, midpoint, anchor)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mid = (list[index] as any)._points[1] as { x: number; y: number }
+    expect([mid.x, mid.y]).toEqual([50, 100])
+    const size = new Size2D(1000, 1000)
+    mouseMove(handler, mid.x, mid.y, size, index, 2)
+    mouseDown(handler, mid.x, mid.y, index, 2)
+    mouseMove(handler, 50, 80, size, index, 2)
+    mouseMove(handler, 50, 60, size, index, 2)
+    mouseUp(handler, 50, 60, index, 2)
+    const points = joinedLine()
+    expect(points.map((p) => [p.x, p.y])).toEqual([
+      [0, 100],
+      [50, 60],
+      [100, 100],
+      [150, 100]
+    ])
+  })
+})
+
 describe("a point's edit in the state", () => {
   test("a new point of a line still there is made; one of a deleted line is not", () => {
     initializeTestingObjects()
@@ -166,19 +193,36 @@ describe("a point's edit in the state", () => {
     )
     Session.dispatch(action.deleteLabels([0], [["gone"]]))
     const before = Object.keys(getState().task.items[0].shapes).length
-    Session.dispatch(
-      action.changeShapes(
-        0,
-        ["new_kept", "new_gone"],
-        [
-          makePathPoint2D({ x: 5, y: 5, label: ["kept"] }),
-          makePathPoint2D({ x: 5, y: 55, label: ["gone"] })
-        ]
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      Session.dispatch(
+        action.changeShapes(
+          0,
+          ["new_kept", "new_gone", "new_none"],
+          [
+            makePathPoint2D({ x: 5, y: 5, label: ["kept"] }),
+            makePathPoint2D({ x: 5, y: 55, label: ["gone"] }),
+            makePathPoint2D({ x: 5, y: 95 })
+          ]
+        )
       )
-    )
-    const shapes = getState().task.items[0].shapes
-    expect(Object.keys(shapes)).toHaveLength(before + 1)
-    expect(shapes.new_kept).toMatchObject({ x: 5, y: 5, id: "new_kept" })
-    expect(shapes.new_gone).toBeUndefined()
+      const shapes = getState().task.items[0].shapes
+      expect(Object.keys(shapes)).toHaveLength(before + 1)
+      expect(shapes.new_kept).toMatchObject({ x: 5, y: 5, id: "new_kept" })
+      expect(shapes.new_gone).toBeUndefined()
+      expect(shapes.new_none).toBeUndefined()
+      // (a point left out is said out loud, so a caller that forgets its line
+      // shows at once)
+      const said = warn.mock.calls.map((c) => String(c[0]))
+      expect(
+        said.some((m) => m.includes("new_gone") && m.includes("gone"))
+      ).toBe(true)
+      expect(
+        said.some((m) => m.includes("new_none") && m.includes("names no line"))
+      ).toBe(true)
+      expect(said.some((m) => m.includes("new_kept"))).toBe(false)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

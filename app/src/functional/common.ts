@@ -522,13 +522,22 @@ function changeShapesInItem(
 ): ItemType {
   const newShapes = { ...item.shapes }
   shapeIds.forEach((shapeId, index) => {
+    const owners = shapes[index].label ?? []
     if (
       newShapes[shapeId] === undefined &&
-      !(shapes[index].label ?? []).some((id) => item.labels[id] !== undefined)
+      !owners.some((id) => item.labels[id] !== undefined)
     ) {
       // (its line deleted meanwhile: no shape to change, none made up. A new
       // point of a line that is still there - a join, a dragged midpoint - is
-      // made, as before #11)
+      // made, as before #11. Said out loud: a point left out by mistake -
+      // one sent without its line - leaves that line pointing at nothing)
+      // eslint-disable-next-line no-console
+      console.warn(
+        owners.length === 0
+          ? `[changeShapes] new point ${shapeId} names no line: left out`
+          : `[changeShapes] new point ${shapeId} of deleted line(s) ` +
+              `${owners.join(", ")}: left out`
+      )
       return
     }
     newShapes[shapeId] = updateObject(newShapes[shapeId], shapes[index])
