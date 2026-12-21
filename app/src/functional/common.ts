@@ -522,8 +522,13 @@ function changeShapesInItem(
 ): ItemType {
   const newShapes = { ...item.shapes }
   shapeIds.forEach((shapeId, index) => {
-    if (newShapes[shapeId] === undefined) {
-      // (its line deleted meanwhile: no shape to change, none made up)
+    if (
+      newShapes[shapeId] === undefined &&
+      !(shapes[index].label ?? []).some((id) => item.labels[id] !== undefined)
+    ) {
+      // (its line deleted meanwhile: no shape to change, none made up. A new
+      // point of a line that is still there - a join, a dragged midpoint - is
+      // made, as before #11)
       return
     }
     newShapes[shapeId] = updateObject(newShapes[shapeId], shapes[index])
