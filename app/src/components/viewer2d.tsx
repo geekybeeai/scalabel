@@ -12,6 +12,7 @@ import UndoIcon from "@material-ui/icons/Undo"
 import ZoomInIcon from "@material-ui/icons/ZoomIn"
 import ZoomOutIcon from "@material-ui/icons/ZoomOut"
 import ArrowDropDownIcon from "@material-ui/icons/ArrowDropDown"
+import MeasureIcon from "@material-ui/icons/Straighten"
 import { withStyles } from "@material-ui/styles"
 import React from "react"
 
@@ -19,6 +20,12 @@ import { changeViewerConfig } from "../action/common"
 import { drawHistory } from "../common/draw_history"
 import Session from "../common/session"
 import { isCutMode, onCutModeChange, setCutMode } from "../common/cut_state"
+import { disarmOneShotTools } from "../common/tool_arming"
+import {
+  isMeasureMode,
+  onMeasureArmedChange,
+  setMeasureMode
+} from "../common/measure_state"
 import {
   isCurveCutMode,
   onCurveCutModeChange,
@@ -118,6 +125,7 @@ import {
 import ImageCanvas from "./image_canvas"
 import Label2dCanvas from "./label2d_canvas"
 import StampSettings from "./stamp_settings"
+import { MeasureReadoutPanel } from "./measure_readout"
 
 /**
  * Display pixels panned per unit of horizontal wheel delta.
@@ -175,6 +183,8 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
   private _selectMenuAnchor: HTMLElement | null = null
   /** unsubscribe from select-tool (freeform/rectangle) state changes */
   private _offFreeformChange: (() => void) | null = null
+  /** unsubscribe from measure-tool arming changes */
+  private _offMeasureArmedChange: (() => void) | null = null
 
   /**
    * Mount: re-render the toolbar tints when the cut tools change state
@@ -197,6 +207,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
       this.forceUpdate()
     )
     this._offFreeformChange = onFreeformChange(() => this.forceUpdate())
+    this._offMeasureArmedChange = onMeasureArmedChange(() => this.forceUpdate())
   }
 
   /**
@@ -244,6 +255,8 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
       this._offFreeformChange()
       this._offFreeformChange = null
     }
+    this._offMeasureArmedChange?.()
+    this._offMeasureArmedChange = null
   }
 
   /**
@@ -290,7 +303,8 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
       <StampSettings
         key={`stampSettings${this.props.id}`}
         onChange={() => this.forceUpdate()}
-      />
+      />,
+      <MeasureReadoutPanel key={`measureReadout${this.props.id}`} />
     ]
   }
 
@@ -463,7 +477,8 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
         this.getStampButton(),
         this.getSnapButton(),
         this.getDeleteSegmentButton(),
-        this.getFreeformSelectButton()
+        this.getFreeformSelectButton(),
+        this.getMeasureButton()
       ]
     }
     return []
@@ -649,8 +664,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               (this._viewerConfig as ImageViewerConfigType)?.showCurvesOnly !==
                 true
             ) {
-              setCurveCutMode(false)
-              setStraightenMode(false)
+              disarmOneShotTools()
               setCutMode(true)
             }
           }}
@@ -694,8 +708,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               (this._viewerConfig as ImageViewerConfigType)?.showCurvesOnly !==
                 true
             ) {
-              setCutMode(false)
-              setStraightenMode(false)
+              disarmOneShotTools()
               setCurveCutMode(true)
             }
           }}
@@ -737,8 +750,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
+              disarmOneShotTools()
               setStraightenMode(true)
             }
           }}
@@ -780,9 +792,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
-              setStraightenMode(false)
+              disarmOneShotTools()
               setSimplifyMode(true)
             }
           }}
@@ -824,13 +834,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
-              setStraightenMode(false)
-              setSimplifyMode(false)
-              setStampMode(false)
-              setPanelOpen(false)
-              setArcMode(false)
+              disarmOneShotTools()
               setDisjointMode(true)
             }
           }}
@@ -882,13 +886,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
-              setStraightenMode(false)
-              setSimplifyMode(false)
-              setStampMode(false)
-              setPanelOpen(false)
-              setDisjointMode(false)
+              disarmOneShotTools()
               setArcMode(true)
             }
           }}
@@ -933,10 +931,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               !Session.label2dList.isDrawingInProgress() &&
               !this.state.task.config.tracking
             ) {
-              setCutMode(false)
-              setCurveCutMode(false)
-              setStraightenMode(false)
-              setSimplifyMode(false)
+              disarmOneShotTools()
               // Open the panel AND arm the tool: the settings are editable
               // straight away, and the next click picks the guide line.
               setPanelOpen(true)
@@ -1022,6 +1017,7 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
               (this._viewerConfig as ImageViewerConfigType)?.showCurvesOnly !==
                 true
             ) {
+              disarmOneShotTools()
               armSegmentDelete()
             }
           }}
@@ -1053,7 +1049,11 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
     return (
       <React.Fragment key={`selectSplit2dButton${this.props.id}`}>
         <Tooltip
-          title={mode === "rectangle" ? "Rectangle select" : "Freeform select"}
+          title={
+            mode === "rectangle"
+              ? "Rectangle select: left to right = lines inside (blue), right to left = lines touched (green)"
+              : "Freeform select"
+          }
           enterDelay={500}
           TransitionComponent={Fade}
           TransitionProps={{ timeout: 600 }}
@@ -1123,6 +1123,44 @@ export class Viewer2D extends DrawableViewer<Viewer2DProps> {
           </MenuItem>
         </Menu>
       </React.Fragment>
+    )
+  }
+
+  /**
+   * Build the measure toolbar button.
+   *
+   * Arms the read-only measure tool: the distance in feet between two clicked
+   * points, or the length of a clicked line (chosen in its readout panel).
+   * Green when armed; Esc or the button again closes it.
+   *
+   * @return {JSX.Element} the measure button
+   */
+  protected getMeasureButton(): JSX.Element {
+    const armed = isMeasureMode()
+    return (
+      <Tooltip
+        key={`measure2dButton${this.props.id}`}
+        title="Measure in feet: two points, or a line's length"
+        enterDelay={500}
+        TransitionComponent={Fade}
+        TransitionProps={{ timeout: 600 }}
+        arrow
+      >
+        <IconButton
+          onClick={() => {
+            if (armed) {
+              setMeasureMode(false)
+            } else if (!Session.label2dList.isDrawingInProgress()) {
+              disarmOneShotTools()
+              setMeasureMode(true)
+            }
+          }}
+          className={this.props.classes.viewer_button}
+          style={{ color: armed ? "#4caf50" : undefined }}
+        >
+          <MeasureIcon />
+        </IconButton>
+      </Tooltip>
     )
   }
 

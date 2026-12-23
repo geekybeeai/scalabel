@@ -12,6 +12,7 @@ import {
 } from "../../action/common"
 import { selectLabel, selectLabels, unselectLabels } from "../../action/select"
 import { drawHistory } from "../../common/draw_history"
+import { pressedKeyId } from "../../common/keyboard_state"
 import Session from "../../common/session"
 import { addVisibilityListener } from "../../common/window"
 import { Key, LabelTypeName } from "../../const/common"
@@ -46,8 +47,8 @@ export class Label2DHandler {
   private _state: State
   /** Highlighted label */
   private _highlightedLabel: Label2D | null
-  /** The hashed list of keys currently down */
-  private readonly _pressedKey: Set<string>
+  /** Physical keys currently down and the logical values from their presses */
+  private readonly _pressedKey: Map<string, string>
   /** Index of currently selected item */
   private _selectedItemIndex: number
   /** Active modifier */
@@ -63,13 +64,13 @@ export class Label2DHandler {
   constructor(labelList: Label2DList) {
     this._highlightedLabel = null
     this._state = Session.getState()
-    this._pressedKey = new Set<string>()
+    this._pressedKey = new Map<string, string>()
     this._selectedItemIndex = -1
     this._labelList = labelList
     this._modifier = null
     this._clipboard = null
 
-    addVisibilityListener(() => this.onVisibilityChange())
+    addVisibilityListener((_error, visible) => this.onVisibilityChange(visible))
   }
 
   /** get highlightedLabel for state inspection */
@@ -215,7 +216,7 @@ export class Label2DHandler {
           type: l.type,
           editing: l.editing
         })),
-        pressedKeys: Array.from(this._pressedKey)
+        pressedKeys: Array.from(this._pressedKey.values())
       })
     }
   }
@@ -294,11 +295,18 @@ export class Label2DHandler {
       return
     }
 
-    this._pressedKey.add(e.key)
+    this._pressedKey.set(pressedKeyId(e.key, e.code), e.key)
 
-    // Propagate the key-down event only when exactly one key is pressed.
-    // Otherwise, pressing `Ctrl + D` will delete the active label.
-    if (this._pressedKey.size === 1) {
+    // Use the modifiers on Enter itself so a missed keyup cannot strand a
+    // drawing. Keep the single-key check for other shortcuts such as D.
+    const enterDuringDrawing =
+      e.key === Key.ENTER &&
+      !this._state.session.trackLinking &&
+      this._labelList.isDrawingInProgress()
+    const forwardKey = enterDuringDrawing
+      ? !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+      : this._pressedKey.size === 1
+    if (forwardKey) {
       for (const sl of this._labelList.selectedLabels) {
         if (sl.onKeyDown(e.key)) {
           continue
@@ -451,20 +459,21 @@ export class Label2DHandler {
    * @param e
    */
   public onKeyUp(e: KeyboardEvent): void {
-    this._pressedKey.delete(e.key)
+    this._pressedKey.delete(pressedKeyId(e.key, e.code))
     for (const selectedLabel of this._labelList.selectedLabels) {
       selectedLabel.onKeyUp(e.key)
     }
   }
 
   /**
-   * Handling function for canvas visibility change
+   * Drop remembered presses when key releases may be missed.
    *
-   * @param _isVisible
+   * @param visible whether the window is focused and visible
    */
-  public onVisibilityChange(): void {
-    this._pressedKey.delete(Key.META)
-    this._pressedKey.delete(Key.CONTROL)
+  public onVisibilityChange(visible: boolean): void {
+    if (!visible) {
+      this._pressedKey.clear()
+    }
   }
 
   /** returns whether selectedLabels is empty */
@@ -488,7 +497,7 @@ export class Label2DHandler {
    * @param key - the key to check
    */
   private isKeyDown(key: Key): boolean {
-    return this._pressedKey.has(key)
+    return Array.from(this._pressedKey.values()).includes(key)
   }
 
   /** Select highlighted label, if any */

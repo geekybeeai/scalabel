@@ -15,6 +15,41 @@ import { SocketServer } from "./socket_interface"
 import { UserManager } from "./user_manager"
 import { initSessionId, updateStateTimestamp } from "./util"
 
+/** Longest time one piece of work on a task's saved state may take (ms). */
+export const TASK_WORK_TIMEOUT_MS = 30000
+
+/**
+ * The promise's result, or an error when it has not settled within ms
+ *
+ * @param promise
+ * @param ms
+ * @param what
+ * @param onTimeout called when it is given up
+ */
+async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  what: string,
+  onTimeout: () => void
+): Promise<T> {
+  return await new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      onTimeout()
+      reject(new Error(`work on ${what} took over ${ms} ms: given up`))
+    }, ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
+
 /**
  * Wraps socket.io handlers for saving, loading, and synchronization
  */
@@ -31,6 +66,10 @@ export class Hub {
   protected userManager: UserManager
   /** the redis message broker */
   protected publisher: RedisPubSub
+  /** per task, the work on its saved state that is running or waiting */
+  private readonly taskQueues: Map<string, Promise<void>> = new Map()
+  /** longest time one piece of work on a task's saved state may take (ms) */
+  public taskWorkTimeoutMs = TASK_WORK_TIMEOUT_MS
 
   /**
    * Constructor
@@ -106,7 +145,13 @@ export class Hub {
 
     await this.userManager.registerUser(socket.id, projectName, data.userId)
 
-    const state = await this.projectStore.loadState(projectName, taskId)
+    // (after the edits before it are saved, so a session that connects again
+    // gets a state with all of them)
+    const state = await this.inTaskOrder(
+      projectName,
+      taskId,
+      async () => await this.projectStore.loadState(projectName, taskId)
+    )
     state.session.id = sessionId
     state.task.config.autosave = this.autosave
     state.task.config.bots = this.bots
@@ -121,7 +166,63 @@ export class Hub {
   }
 
   /**
-   * Updates the state with the action, and broadcasts action
+   * Run work on a task's saved state after the work on it that came before.
+   * An edit loads the state, changes it and saves it: two edits at the same
+   * time would start from the same state and the second save would drop the
+   * first edit. That happens whenever edits arrive together, as after a short
+   * network stall.
+   *
+   * The order holds inside one server process only: the queue is kept in
+   * memory. Several processes sharing Redis would need a lock per task in
+   * Redis (or a compare-and-set on a state version); we run one process.
+   *
+   * Each piece of work may take taskWorkTimeoutMs at most: then it is
+   * given up (its caller gets an error) and the work after it goes on, so
+   * one storage call that never settles cannot freeze the task. The work is
+   * told (its `alive` turns false), so if the call settles later it neither
+   * saves nor answers: it would write an old state over the edits after it.
+   *
+   * @param projectName
+   * @param taskId
+   * @param work called with `alive`: false once the work is given up
+   */
+  private async inTaskOrder<T>(
+    projectName: string,
+    taskId: string,
+    work: (alive: () => boolean) => Promise<T>
+  ): Promise<T> {
+    const key = `${projectName}/${taskId}`
+    const before = this.taskQueues.get(key) ?? Promise.resolve()
+    let givenUp = false
+    const result = before.then(
+      async () =>
+        await withTimeout(
+          work(() => !givenUp),
+          this.taskWorkTimeoutMs,
+          key,
+          () => {
+            givenUp = true
+          }
+        )
+    )
+    // (a failed edit does not stop the ones after it)
+    const done = result.then(
+      () => {},
+      () => {}
+    )
+    this.taskQueues.set(key, done)
+    try {
+      return await result
+    } finally {
+      if (this.taskQueues.get(key) === done) {
+        this.taskQueues.delete(key)
+      }
+    }
+  }
+
+  /**
+   * Updates the state with the action, and broadcasts action. The edits of a
+   * task are saved one at a time, in the order they arrive.
    *
    * @param data
    * @param socket
@@ -129,6 +230,25 @@ export class Hub {
   public async actionUpdate(
     data: SyncActionMessageType,
     socket: SocketServer
+  ): Promise<void> {
+    await this.inTaskOrder(
+      data.projectName,
+      data.taskId,
+      async (alive) => await this.applyActions(data, socket, alive)
+    )
+  }
+
+  /**
+   * Apply one packet of actions to the saved state and answer it
+   *
+   * @param data
+   * @param socket
+   * @param alive false once the work was given up: then nothing is saved or answered
+   */
+  private async applyActions(
+    data: SyncActionMessageType,
+    socket: SocketServer,
+    alive: () => boolean = () => true
   ): Promise<void> {
     const projectName = data.projectName
     const taskId = data.taskId
@@ -168,6 +288,9 @@ export class Hub {
         actionIds: actionIdsSaved
       }
 
+      if (!alive()) {
+        return
+      }
       await this.projectStore.saveState(
         newState,
         projectName,
@@ -182,6 +305,9 @@ export class Hub {
       }
     }
 
+    if (!alive()) {
+      return
+    }
     if (taskActions.length > 0) {
       // Broadcast task actions to all other sessions in room
       const taskActionMsg: SyncActionMessageType = _.cloneDeep(data)

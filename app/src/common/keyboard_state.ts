@@ -9,7 +9,7 @@
  * pressed-key set can be cleared by the same dispatch), which made the
  * C+click curve and D+click delete silently fail, reproducibly on trackpads.
  */
-const held = new Set<string>()
+const held = new Map<string, string>()
 
 /**
  * Laptop palm-rejection ("disable touchpad while typing") suppresses trackpad
@@ -26,12 +26,23 @@ export const KEY_ARM_WINDOW_MS = 3000
 const armedAtMs = new Map<string, number>()
 
 /**
+ * Identify the same physical key even if a modifier changes its character.
+ *
+ * @param key the KeyboardEvent.key value
+ * @param code the KeyboardEvent.code value
+ */
+export function pressedKeyId(key: string, code: string): string {
+  return code === "" || code === "Unidentified" ? key.toLowerCase() : code
+}
+
+/**
  * Record a key press. Call from the document keydown listener.
  *
  * @param key the KeyboardEvent.key value
+ * @param code the KeyboardEvent.code value, when available
  */
-export function recordKeyDown(key: string): void {
-  held.add(key)
+export function recordKeyDown(key: string, code: string = ""): void {
+  held.set(pressedKeyId(key, code), key)
 }
 
 /**
@@ -70,9 +81,10 @@ export function consumeArmedKey(key: string): void {
  * Record a key release. Call from the document keyup listener.
  *
  * @param key the KeyboardEvent.key value
+ * @param code the KeyboardEvent.code value, when available
  */
-export function recordKeyUp(key: string): void {
-  held.delete(key)
+export function recordKeyUp(key: string, code: string = ""): void {
+  held.delete(pressedKeyId(key, code))
 }
 
 /**
@@ -81,7 +93,7 @@ export function recordKeyUp(key: string): void {
  * @param key the KeyboardEvent.key value
  */
 export function isKeyHeld(key: string): boolean {
-  return held.has(key)
+  return Array.from(held.values()).includes(key)
 }
 
 /** Drop all held keys and arms (focus loss can eat the matching keyups). */

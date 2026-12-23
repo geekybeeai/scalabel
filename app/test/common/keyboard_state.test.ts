@@ -33,6 +33,18 @@ describe("keyboard_state", () => {
     expect(isKeyHeld("d")).toBe(true)
   })
 
+  test("releasing Shift before D drops the hold and preserves the timed arm", () => {
+    recordKeyDown("Shift")
+    recordKeyDown("D")
+    armKey("D", 1000)
+    recordKeyUp("Shift")
+    recordKeyUp("d")
+
+    expect(isKeyHeld("D")).toBe(false)
+    expect(isKeyArmed("D", 1000 + KEY_ARM_WINDOW_MS)).toBe(true)
+    expect(isKeyArmed("D", 1001 + KEY_ARM_WINDOW_MS)).toBe(false)
+  })
+
   test("reset drops everything", () => {
     recordKeyDown("c")
     recordKeyDown("d")

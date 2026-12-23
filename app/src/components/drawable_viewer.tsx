@@ -5,6 +5,7 @@ import ReactDOM from "react-dom"
 import Session from "../common/session"
 import { ViewerConfigType } from "../types/state"
 import { Component } from "./component"
+import { RotateImageButton } from "./rotate_image_button"
 import { SaveCloseButton } from "./save_close_button"
 import { NAVBAR_TOOLS_SLOT_ID } from "./title_bar"
 
@@ -171,6 +172,7 @@ export abstract class DrawableViewer<
                 paddingRight: 12
               }}
             >
+              <RotateImageButton />
               <SaveCloseButton />
             </div>
           )}

@@ -522,6 +522,24 @@ function changeShapesInItem(
 ): ItemType {
   const newShapes = { ...item.shapes }
   shapeIds.forEach((shapeId, index) => {
+    const owners = shapes[index].label ?? []
+    if (
+      newShapes[shapeId] === undefined &&
+      !owners.some((id) => item.labels[id] !== undefined)
+    ) {
+      // (its line deleted meanwhile: no shape to change, none made up. A new
+      // point of a line that is still there - a join, a dragged midpoint - is
+      // made, as before #11. Said out loud: a point left out by mistake -
+      // one sent without its line - leaves that line pointing at nothing)
+      // eslint-disable-next-line no-console
+      console.warn(
+        owners.length === 0
+          ? `[changeShapes] new point ${shapeId} names no line: left out`
+          : `[changeShapes] new point ${shapeId} of deleted line(s) ` +
+              `${owners.join(", ")}: left out`
+      )
+      return
+    }
     newShapes[shapeId] = updateObject(newShapes[shapeId], shapes[index])
     newShapes[shapeId].id = shapeId
   })
@@ -588,11 +606,15 @@ function changeLabelsInItem(
   const allDeletedShapes: IdType[] = []
   const allChangedShapes: { [key: string]: ShapeType } = {}
   labelIds.forEach((labelId, index) => {
+    const oldLabel = item.labels[labelId]
+    if (oldLabel === undefined) {
+      // (deleted meanwhile, by this session or another: nothing to change)
+      return
+    }
     const children = props[index].children
     if (children !== undefined) {
       props[index].children = children.filter((id) => isValidId(id))
     }
-    const oldLabel = item.labels[labelId]
     const newLabel = updateObject(oldLabel, _.cloneDeep(props[index]))
     newLabels[labelId] = newLabel
     // Find the shapes to change and delete from the old label
@@ -665,6 +687,10 @@ export function changeLabels(
  * @param labelId
  */
 export function getRootLabelId(item: ItemType, labelId: IdType): string {
+  if (item.labels[labelId] === undefined) {
+    // (already gone: its own id, which has nothing under it)
+    return labelId
+  }
   let parent = item.labels[labelId].parent
 
   while (isValidId(parent)) {
@@ -702,6 +728,10 @@ function getChildLabelIds(
 ): string[] {
   const labelIds: IdType[] = []
   const label = item.labels[labelId]
+  if (label === undefined) {
+    // (already gone: nothing to collect)
+    return labelIds
+  }
   if (label.children.length === 0) {
     labelIds.push(labelId)
   } else {
