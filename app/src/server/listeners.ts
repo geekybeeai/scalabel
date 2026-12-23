@@ -31,6 +31,7 @@ import {
 import { convertStateToExport } from "./export"
 import { FileStorage } from "./file_storage"
 import Logger from "./logger"
+import { isEmbedProjectName, isSingleFolderName, UUID_RE } from "./names"
 import { getExportName, now } from "./path"
 import { artifactMetresPerPx } from "../common/measure_scale"
 import { ProjectStore } from "./project_store"
@@ -66,9 +67,6 @@ interface TileBackendResponse {
 
 const DEFAULT_TILE_BACKEND_URL = "http://127.0.0.1:8787"
 const DEFAULT_TILE_BACKEND_TIMEOUT_MS = 30 * 60 * 1000
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 interface OpenEditSessionBody {
   sessionId?: string
@@ -235,6 +233,13 @@ export class Listeners {
    */
   public async getExportHandler(req: Request, res: Response): Promise<void> {
     if (this.checkInvalidGet(req, res)) {
+      return
+    }
+    if (
+      this.config.embed?.only === true &&
+      !isEmbedProjectName(req.query[FormField.PROJECT_NAME])
+    ) {
+      res.status(400).send("Not an edit session")
       return
     }
 
@@ -740,9 +745,13 @@ export class Listeners {
       return
     }
 
-    await this.projectStore.deleteProject(
-      req.query[FormField.PROJECT_NAME] as string
-    )
+    const projectName = req.query[FormField.PROJECT_NAME]
+    if (!isSingleFolderName(projectName)) {
+      res.status(400).send("Not a project name")
+      return
+    }
+
+    await this.projectStore.deleteProject(projectName)
 
     res.sendStatus(200)
   }

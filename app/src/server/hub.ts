@@ -8,6 +8,7 @@ import { ServerConfig } from "../types/config"
 import { RegisterMessageType, SyncActionMessageType } from "../types/message"
 import { StateMetadata } from "../types/project"
 import Logger from "./logger"
+import { isEmbedProjectName, isTaskId } from "./names"
 import * as path from "./path"
 import { ProjectStore } from "./project_store"
 import { RedisPubSub } from "./redis_pub_sub"
@@ -60,6 +61,8 @@ export class Hub {
   protected bots: boolean
   /** flag for autosave */
   protected autosave: boolean
+  /** whether only embedded edit sessions may be opened and edited */
+  protected embedOnly: boolean
   /** the project store */
   protected projectStore: ProjectStore
   /** the user manager */
@@ -88,6 +91,7 @@ export class Hub {
     this.sync = config.mode.sync
     this.autosave = config.mode.autosave
     this.bots = config.bot.on
+    this.embedOnly = config.embed?.only === true
     this.projectStore = projectStore
     this.userManager = userManager
     this.publisher = publisher
@@ -130,6 +134,23 @@ export class Hub {
   }
 
   /**
+   * Stop a message for anything but an embedded edit session, when the server
+   * serves only those. Both names end up in storage paths, so the task id is
+   * checked too.
+   *
+   * @param projectName
+   * @param taskId
+   */
+  private checkTaskAllowed(projectName: unknown, taskId: unknown): void {
+    if (
+      this.embedOnly &&
+      !(isEmbedProjectName(projectName) && isTaskId(taskId))
+    ) {
+      throw new Error("Socket message refused: not an edit session")
+    }
+  }
+
+  /**
    * Load the correct state and subscribe to redis
    *
    * @param data
@@ -141,6 +162,7 @@ export class Hub {
   ): Promise<void> {
     const projectName = data.projectName
     const taskId = index2str(data.taskIndex)
+    this.checkTaskAllowed(projectName, taskId)
     const sessionId = initSessionId(data.sessionId)
 
     await this.userManager.registerUser(socket.id, projectName, data.userId)
@@ -231,6 +253,7 @@ export class Hub {
     data: SyncActionMessageType,
     socket: SocketServer
   ): Promise<void> {
+    this.checkTaskAllowed(data.projectName, data.taskId)
     await this.inTaskOrder(
       data.projectName,
       data.taskId,

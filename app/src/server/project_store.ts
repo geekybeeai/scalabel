@@ -11,6 +11,7 @@ import {
 } from "../types/project"
 import { State, TaskType } from "../types/state"
 import Logger from "./logger"
+import { isSingleFolderName } from "./names"
 import * as path from "./path"
 import { RedisCache } from "./redis_cache"
 import { Storage } from "./storage"
@@ -375,11 +376,16 @@ export class ProjectStore {
   }
 
   /**
-   * Delete project according to the project name.
+   * Delete project according to the project name. Only a name of one folder
+   * under the projects folder is taken: an empty name or one with a path in it
+   * would delete every project, or folders outside them.
    *
    * @param projectName
    */
   public async deleteProject(projectName: string): Promise<void> {
+    if (!isSingleFolderName(projectName)) {
+      throw new Error("Delete failed: not a project name")
+    }
     const projectDir = path.getProjectDir(projectName)
     const toDeleteRedisKeys = await this.redisStore.getKeysWithPrefix(
       projectDir

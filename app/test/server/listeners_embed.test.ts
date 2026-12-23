@@ -1,15 +1,19 @@
-import { Request, Response } from "express"
+import express, { Request, Response } from "express"
 import * as fs from "fs-extra"
 import * as path from "path"
+import request from "supertest"
 
 import { serverConfig } from "../../src/server/defaults"
 import { FileStorage } from "../../src/server/file_storage"
 import { Listeners } from "../../src/server/listeners"
+import * as serverPath from "../../src/server/path"
 import { getTestDir } from "../../src/server/path"
 import { ProjectStore } from "../../src/server/project_store"
 import { RedisCache } from "../../src/server/redis_cache"
 import { RedisClient } from "../../src/server/redis_client"
+import { registerRoutes } from "../../src/server/routes"
 import { UserManager } from "../../src/server/user_manager"
+import { ServerConfig } from "../../src/types/config"
 
 jest.mock("../../src/server/redis_client")
 
@@ -64,17 +68,21 @@ function fakeReq(body: unknown): Request {
   return { method: "POST", body, query: {} } as unknown as Request
 }
 
-function makeListeners(dataDir: string): {
+function makeListeners(
+  dataDir: string,
+  config: ServerConfig = serverConfig
+): {
   listeners: Listeners
   projectStore: ProjectStore
 } {
   const storage = new FileStorage(dataDir)
   const client = new RedisClient(serverConfig.redis)
   jest.spyOn(client, "get").mockResolvedValue(null)
+  jest.spyOn(client, "getKeysWithPrefix").mockResolvedValue([])
   const redisStore = new RedisCache(serverConfig.redis, storage, client)
   const projectStore = new ProjectStore(storage, redisStore)
   const userManager = new UserManager(projectStore, false)
-  const listeners = new Listeners(projectStore, userManager, serverConfig)
+  const listeners = new Listeners(projectStore, userManager, config)
   return { listeners, projectStore }
 }
 
@@ -498,5 +506,191 @@ describe("closeEditSessionHandler", () => {
       res
     )
     expect(res.statusCode).toBe(404)
+  })
+})
+
+describe("which routes the server has", () => {
+  const sessionId = "550e8400-e29b-41d4-a716-446655440020"
+  const otherProject = "annotators"
+  let dataDir: string
+  let itemDir: string
+  let embedApp: express.Application
+  let fullApp: express.Application
+
+  /**
+   * An app with the server's own routes, as `main.ts` makes it.
+   *
+   * @param only the `embed.only` setting
+   */
+  function makeApp(only: boolean): express.Application {
+    const config: ServerConfig = {
+      ...serverConfig,
+      storage: { ...serverConfig.storage, data: dataDir, itemDir },
+      embed: { only, cleanupIntervalMinutes: 60, sessionTtlMinutes: 1440 }
+    }
+    const app = express()
+    registerRoutes(config, app, makeListeners(dataDir, config).listeners)
+    return app
+  }
+
+  beforeAll(() => {
+    dataDir = getTestDir("embed-routes-data")
+    itemDir = path.join(dataDir, "items")
+    fs.outputFileSync(path.join(itemDir, "a.txt"), "item")
+    embedApp = makeApp(true)
+    fullApp = makeApp(false)
+  })
+
+  beforeEach(() => {
+    fs.outputFileSync(
+      path.join(dataDir, "projects", otherProject, "project.json"),
+      "{}"
+    )
+  })
+
+  afterAll(() => {
+    fs.removeSync(dataDir)
+  })
+
+  const otherIsThere = (): boolean =>
+    fs.existsSync(path.join(dataDir, "projects", otherProject, "project.json"))
+
+  test.each([
+    "/",
+    "/index.html",
+    "/admin",
+    "/create",
+    "/dashboard",
+    "/vendor",
+    "/worker",
+    "/items/a.txt",
+    "/callback",
+    "/getProjectNames",
+    `/deleteProject?project_name=${otherProject}`,
+    `/getTileData?project_name=${otherProject}`,
+    `/stats?name=${otherProject}`,
+    `/getDashboardContents?name=${otherProject}`,
+    `/getTaskMetaData?project_name=${otherProject}&task_id=000000`
+  ])("embed.only: GET %s is 404", async (url) => {
+    const response = await request(embedApp).get(url)
+    expect(response.status).toBe(404)
+    expect(response.body).toEqual({ code: "404", data: "Not found" })
+    expect(otherIsThere()).toBe(true)
+  })
+
+  test.each(["/postProject", "/postProjectInternal", "/postTasks"])(
+    "embed.only: POST %s is 404",
+    async (url) => {
+      const response = await request(embedApp).post(url).send({})
+      expect(response.status).toBe(404)
+    }
+  )
+
+  test("embed.only: a session opens, exports and closes", async () => {
+    const name = `embed_${sessionId}`
+    const opened = await request(embedApp)
+      .post("/openEditSession")
+      .send({
+        sessionId,
+        annotations: {
+          frames: [{ name: "x.png", url: "x.png", labels: [] }],
+          config: { categories: [{ name: "lane" }], attributes: [] }
+        }
+      })
+    expect(opened.status).toBe(200)
+    expect(opened.body.labelUrl).toBe(
+      `/label?project_name=${name}&task_index=0&embedded=1`
+    )
+
+    const exported = await request(embedApp).get(
+      `/getExport?project_name=${name}`
+    )
+    expect(exported.status).toBe(200)
+    const lines = exported.body as { frames: Array<{ url: string }> }
+    expect(lines.frames.map(({ url }) => url)).toEqual(["x.png"])
+
+    const closed = await request(embedApp).post(
+      `/closeEditSession?sessionId=${sessionId}`
+    )
+    expect(closed.status).toBe(204)
+    expect(fs.existsSync(path.join(dataDir, "projects", name))).toBe(false)
+    expect(otherIsThere()).toBe(true)
+  })
+
+  test.each([
+    `?project_name=${otherProject}`,
+    "?project_name=",
+    "",
+    "?project_name=embed_",
+    "?project_name=embed_x",
+    `?project_name=embed_${sessionId}/../${otherProject}`,
+    `?project_name=..`,
+    `?project_name=embed_${sessionId}&project_name=embed_${sessionId}`
+  ])("embed.only: refuses /getExport%s, storage untouched", async (query) => {
+    const read = jest.spyOn(ProjectStore.prototype, "getTasksInProject")
+    try {
+      const response = await request(embedApp).get(`/getExport${query}`)
+      expect(response.status).toBe(400)
+      expect(read).not.toHaveBeenCalled()
+    } finally {
+      read.mockRestore()
+    }
+  })
+
+  test.each(["", ".", "..", "../..", "a/b", "../projects", "a\\b", "..\\.."])(
+    "/deleteProject refuses the name %j with 400 in every mode",
+    async (name) => {
+      const response = await request(fullApp).get(
+        `/deleteProject?project_name=${encodeURIComponent(name)}`
+      )
+      expect(response.status).toBe(400)
+      expect(otherIsThere()).toBe(true)
+      await expect(
+        makeListeners(dataDir).projectStore.deleteProject(name)
+      ).rejects.toThrow("Delete failed")
+      expect(otherIsThere()).toBe(true)
+    }
+  )
+
+  test("/deleteProject without a name is refused", async () => {
+    const response = await request(fullApp).get("/deleteProject")
+    expect(response.status).toBe(400)
+    expect(otherIsThere()).toBe(true)
+  })
+
+  test("without embed.only the project routes are there as before", async () => {
+    const names = await request(fullApp).get("/getProjectNames")
+    expect(names.status).toBe(200)
+    expect(JSON.parse(names.text)).toContain(otherProject)
+    expect((await request(fullApp).get("/items/a.txt")).text).toBe("item")
+    const deleted = await request(fullApp).get(
+      `/deleteProject?project_name=${otherProject}`
+    )
+    expect(deleted.status).toBe(200)
+    expect(otherIsThere()).toBe(false)
+  })
+})
+
+describe("the label page of a server with embed.only", () => {
+  test("is served at the address openEditSession gives", async () => {
+    const root = path.resolve(getTestDir("embed-label-page"))
+    fs.outputFileSync(path.join(root, "html", "label.html"), "label page")
+    const spy = jest
+      .spyOn(serverPath, "getAbsSrcPath")
+      .mockImplementation((relative) => path.join(root, "dist", relative))
+    try {
+      const config: ServerConfig = {
+        ...serverConfig,
+        embed: { only: true, cleanupIntervalMinutes: 60, sessionTtlMinutes: 60 }
+      }
+      const app = express()
+      registerRoutes(config, app, makeListeners(root, config).listeners)
+      const page = await request(app).get("/label?project_name=x&embedded=1")
+      expect(page.status).toBe(200)
+      expect(page.text).toBe("label page")
+    } finally {
+      spy.mockRestore()
+      fs.removeSync(root)
+    }
   })
 })

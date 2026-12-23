@@ -99,18 +99,24 @@ export class FileStorage extends Storage {
   }
 
   /**
-   * Deletes values at the key
+   * Deletes values at the key. Refuses a key that is not strictly inside the
+   * data folder: the folder itself, or anything above or beside it.
    *
    * @param {string} key: relative path of directory
    * @param key
    */
   public async delete(key: string): Promise<void> {
     const fullDir = this.fullDir(key)
-    if (fullDir === "") {
-      // Don't delete everything
-      throw new Error("Delete failed: tried to delete home dir")
+    const inside = path.relative(this._dataDir, fullDir)
+    if (
+      inside === "" ||
+      inside === ".." ||
+      inside.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(inside)
+    ) {
+      throw new Error("Delete failed: not inside the data folder")
     }
-    return await fs.remove(this.fullDir(key))
+    return await fs.remove(fullDir)
   }
 
   /**

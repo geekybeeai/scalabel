@@ -7,6 +7,10 @@ storage:
 # Embedded edit-session configuration. Used by POST /openEditSession to
 # create ephemeral embed_<sessionId> projects, and by the cleanup task
 # that reaps abandoned embed_* projects. Values shown are the defaults.
+# With "only: true" the server serves embedded edit sessions and nothing else:
+# the project pages and calls (list, create, delete, dashboard, items) answer
+# 404, and only embed_<uuid> projects can be read or edited.
 # embed:
+#     only: false
 #     cleanupIntervalMinutes: 60
 #     sessionTtlMinutes: 1440   # 24 hours

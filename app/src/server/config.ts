@@ -139,6 +139,11 @@ async function validateConfig(config: ServerConfig): Promise<void> {
     }
   }
 
+  // (anything but true or false would leave the server open by mistake)
+  if (typeof (config.embed?.only ?? false) !== "boolean") {
+    throw new Error("embed.only must be true or false in config")
+  }
+
   if (config.user.on) {
     validateCognitoConfig(config.cognito)
   }

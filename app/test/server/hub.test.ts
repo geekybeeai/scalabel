@@ -97,6 +97,82 @@ beforeEach(() => {
   })
 })
 
+describe("a server for embedded edit sessions only", () => {
+  const embedName = "embed_550e8400-e29b-41d4-a716-446655440000"
+  let embedHub: Hub
+
+  beforeEach(() => {
+    embedHub = new Hub(
+      {
+        ...serverConfig,
+        embed: {
+          only: true,
+          cleanupIntervalMinutes: 60,
+          sessionTtlMinutes: 1440
+        }
+      },
+      mockProjectStore,
+      mockUserManager,
+      mockPubSub
+    )
+    mockProjectStore.saveState = jest.fn()
+  })
+
+  const registerData = (name: string, index: unknown): RegisterMessageType => ({
+    projectName: name,
+    taskIndex: index as number,
+    sessionId,
+    userId,
+    address: "",
+    bot: false
+  })
+  const actionData = (name: string, task: string): SyncActionMessageType => ({
+    projectName: name,
+    taskId: task,
+    sessionId,
+    actions: { actions: [getRandomBox2dAction()], id: actionListId },
+    bot: false
+  })
+
+  test.each([
+    ["testProject", 0],
+    ["embed_", 0],
+    ["embed_not-a-uuid", 0],
+    [`${embedName}/../other`, 0],
+    [`../projects/${embedName}`, 0],
+    [embedName, "../../../other"]
+  ])("register refuses %s, task %s", async (name, index) => {
+    await expect(
+      embedHub.register(registerData(name, index), mockSocket)
+    ).rejects.toThrow("refused")
+    expect(mockUserManager.registerUser).not.toHaveBeenCalled()
+    expect(mockProjectStore.loadState).not.toHaveBeenCalled()
+    expect(mockSocket.join).not.toHaveBeenCalled()
+    expect(mockSocket.emit).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ["testProject", "000000"],
+    [`${embedName}/..`, "000000"],
+    [embedName, "../../other/saved/000000"],
+    [embedName, ""]
+  ])("an edit of %s, task %s, is refused", async (name, task) => {
+    await expect(
+      embedHub.actionUpdate(actionData(name, task), mockSocket)
+    ).rejects.toThrow("refused")
+    expect(mockProjectStore.loadStateMetadata).not.toHaveBeenCalled()
+    expect(mockProjectStore.saveState).not.toHaveBeenCalled()
+    expect(mockSocket.broadcast.to).not.toHaveBeenCalled()
+  })
+
+  test("an edit session registers and is edited", async () => {
+    await embedHub.register(registerData(embedName, 0), mockSocket)
+    expect(mockProjectStore.loadState).toHaveBeenCalledWith(embedName, taskId)
+    await embedHub.actionUpdate(actionData(embedName, taskId), mockSocket)
+    expect(mockProjectStore.saveState).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe("edits that reach the server together", () => {
   /** a store whose loads and saves take time, as the real one */
   function slowStore(): { state: State; saves: number } {
