@@ -139,22 +139,21 @@ export function pathLength(
 }
 
 /**
- * Shortest distance from a point to a list of points joined by straight pieces.
+ * The point nearest to `p` on a list of points joined by straight pieces, or
+ * null when the list is empty.
  *
  * @param pts the points (a single point counts as itself)
  * @param p the point
  */
-export function distanceToPolyline(
+export function closestOnPolyline(
   pts: readonly MeasurePt[],
   p: MeasurePt
-): number {
+): MeasurePt | null {
   if (pts.length === 0) {
-    return Infinity
+    return null
   }
-  if (pts.length === 1) {
-    return distance(pts[0], p)
-  }
-  let best = Infinity
+  let best: MeasurePt = { x: pts[0].x, y: pts[0].y }
+  let bestDistance = distance(best, p)
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1]
     const b = pts[i]
@@ -165,7 +164,82 @@ export function distanceToPolyline(
       len2 === 0
         ? 0
         : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
-    best = Math.min(best, distance({ x: a.x + t * dx, y: a.y + t * dy }, p))
+    const on = { x: a.x + t * dx, y: a.y + t * dy }
+    const d = distance(on, p)
+    if (d < bestDistance) {
+      best = on
+      bestDistance = d
+    }
   }
   return best
+}
+
+/**
+ * Shortest distance from a point to a list of points joined by straight pieces.
+ *
+ * @param pts the points (a single point counts as itself)
+ * @param p the point
+ */
+export function distanceToPolyline(
+  pts: readonly MeasurePt[],
+  p: MeasurePt
+): number {
+  const on = closestOnPolyline(pts, p)
+  return on === null ? Infinity : distance(on, p)
+}
+
+/** A line as drawn, for a measured point to snap to. */
+export interface SnapLine {
+  /** its drawn pieces, each a list of points joined by straight pieces */
+  pieces: MeasurePt[][]
+  /** its vertices and ends (no bezier control points) */
+  vertices: MeasurePt[]
+}
+
+/**
+ * Where a measured point lands: on the nearest line within `radius`, at that
+ * line's nearest vertex or end when one is within `radius` too, else at the
+ * nearest point along it. A point with no line that close stays where it is.
+ *
+ * The nearest line is chosen first, so a click on one line of a close pair is
+ * never pulled over to a vertex of the other.
+ *
+ * @param p the point
+ * @param lines the lines it may snap to
+ * @param radius longest move, in the unit of the points
+ */
+export function snapToLines(
+  p: MeasurePt,
+  lines: readonly SnapLine[],
+  radius: number
+): MeasurePt {
+  let on: MeasurePt | null = null
+  let line: SnapLine | null = null
+  let bestDistance = radius
+  for (const candidate of lines) {
+    for (const piece of candidate.pieces) {
+      const closest = closestOnPolyline(piece, p)
+      if (closest === null) {
+        continue
+      }
+      const d = distance(closest, p)
+      if (d < bestDistance || (d === bestDistance && on === null)) {
+        on = closest
+        line = candidate
+        bestDistance = d
+      }
+    }
+  }
+  if (on === null || line === null) {
+    return { x: p.x, y: p.y }
+  }
+  let nearest = radius
+  for (const vertex of line.vertices) {
+    const d = distance(vertex, p)
+    if (d <= nearest) {
+      on = { x: vertex.x, y: vertex.y }
+      nearest = d
+    }
+  }
+  return on
 }

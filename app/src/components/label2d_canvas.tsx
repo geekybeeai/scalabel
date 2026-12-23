@@ -148,6 +148,7 @@ import {
   getMeasureMode,
   getMeasurePoints,
   isMeasureMode,
+  isMeasureRunning,
   onMeasureChange,
   setMeasuredLine,
   setMeasureCursor,
@@ -155,7 +156,8 @@ import {
 } from "../common/measure_state"
 import {
   currentMeasuredLine,
-  findMeasuredLine
+  findMeasuredLine,
+  snapMeasurePoint
 } from "../drawable/2d/polyline_measure"
 import { commitGrab } from "../drawable/2d/polyline_grab_move"
 import {
@@ -1014,7 +1016,7 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
       return
     }
     // A carried line or an armed one-shot tool consumes the click entirely.
-    if (this.handleArmedTool(mousePos)) {
+    if (this.handleArmedTool(mousePos, e.altKey)) {
       return
     }
     // Empty canvas, OR within the post-double-click pan window: defer the
@@ -1186,7 +1188,8 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     // Measure: the cursor stands in for the second point, so the distance
     // runs live (repainted through the measure subscription, once: nothing
     // else needs the move while the second point is pending).
-    if (setMeasureCursor(mousePos)) {
+    if (isMeasureRunning()) {
+      setMeasureCursor(this.measurePoint(mousePos, e.altKey))
       return
     }
     const active = this._labelList.selectedLabels.find(
@@ -1569,14 +1572,41 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
   }
 
   /**
+   * A point of the two-point distance: on the line (or its vertex or end)
+   * within a few screen pixels of the mouse, whatever the zoom, so a width
+   * reads as drawn. With Alt held, or no line that close, the mouse itself.
+   *
+   * @param mousePos the mouse, in image px
+   * @param altKey whether Alt is held
+   */
+  private measurePoint(
+    mousePos: Vector2D,
+    altKey: boolean
+  ): { x: number; y: number } {
+    if (altKey) {
+      return { x: mousePos.x, y: mousePos.y }
+    }
+    const config = this.state.user.viewerConfigs[
+      this.props.id
+    ] as ImageViewerConfigType
+    return snapMeasurePoint(
+      mousePos,
+      CUT_SNAP_RADIUS_PX / this.displayToImageRatio,
+      this.cutVisibility(),
+      config.showCurvesOnly === true
+    )
+  }
+
+  /**
    * Take a measure-tool click: a point of the two-point distance, or the line
    * whose length is wanted. Read only: no label changes.
    *
    * @param mousePos the click position, in image px
+   * @param altKey whether Alt is held: the point stays where it is clicked
    */
-  private handleMeasure(mousePos: Vector2D): void {
+  private handleMeasure(mousePos: Vector2D, altKey: boolean): void {
     if (getMeasureMode() === "points") {
-      addMeasurePoint({ x: mousePos.x, y: mousePos.y })
+      addMeasurePoint(this.measurePoint(mousePos, altKey))
       return
     }
     const config = this.state.user.viewerConfigs[
@@ -2338,16 +2368,17 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
    * Run whichever carried line or armed one-shot tool owns this click.
    *
    * @param mousePos the click position in image coordinates
+   * @param altKey whether Alt is held (Measure: do not snap)
    * @returns true when the click was consumed
    */
-  private handleArmedTool(mousePos: Vector2D): boolean {
+  private handleArmedTool(mousePos: Vector2D, altKey: boolean): boolean {
     if (isGrabbing()) {
       // A carried line (W/E) drops on the next click.
       this.dropGrabbedLine()
       return true
     }
     if (isMeasureMode()) {
-      this.handleMeasure(mousePos)
+      this.handleMeasure(mousePos, altKey)
       return true
     }
     if (isStraightenMode()) {

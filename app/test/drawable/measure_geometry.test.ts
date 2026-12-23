@@ -1,8 +1,11 @@
 import {
+  closestOnPolyline,
   distance,
   distanceToPolyline,
   flattenPath,
-  pathLength
+  pathLength,
+  SnapLine,
+  snapToLines
 } from "../../src/drawable/2d/measure_geometry"
 import { PathPointType } from "../../src/types/state"
 
@@ -100,5 +103,83 @@ describe("measure geometry", () => {
   test("empty and single-point paths", () => {
     expect(pathLength([], false)).toBe(0)
     expect(pathLength([L(5, 5)], true)).toBe(0)
+  })
+})
+
+/**
+ * A straight line to snap to.
+ *
+ * @param vertices its vertices
+ */
+function line(...vertices: Array<[number, number]>): SnapLine {
+  const points = vertices.map(([x, y]) => ({ x, y }))
+  return { pieces: [points], vertices: points }
+}
+
+describe("snapping a measured point to the lines", () => {
+  test("the nearest point on a line", () => {
+    const pts = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 50 }
+    ]
+    expect(closestOnPolyline(pts, { x: 40, y: 7 })).toEqual({ x: 40, y: 0 })
+    expect(closestOnPolyline(pts, { x: 110, y: 20 })).toEqual({
+      x: 100,
+      y: 20
+    })
+    // past the end: the end itself
+    expect(closestOnPolyline(pts, { x: -5, y: 3 })).toEqual({ x: 0, y: 0 })
+    expect(closestOnPolyline([{ x: 3, y: 4 }], { x: 0, y: 0 })).toEqual({
+      x: 3,
+      y: 4
+    })
+    expect(closestOnPolyline([], { x: 0, y: 0 })).toBeNull()
+  })
+
+  test("within the radius it lands on the line, outside it stays", () => {
+    const lines = [line([0, 0], [1000, 0])]
+    expect(snapToLines({ x: 500, y: 6 }, lines, 8)).toEqual({ x: 500, y: 0 })
+    expect(snapToLines({ x: 500, y: 8 }, lines, 8)).toEqual({ x: 500, y: 0 })
+    expect(snapToLines({ x: 500, y: 8.5 }, lines, 8)).toEqual({
+      x: 500,
+      y: 8.5
+    })
+    expect(snapToLines({ x: 5, y: 6 }, [], 8)).toEqual({ x: 5, y: 6 })
+  })
+
+  test("a vertex or an end is preferred to the line beside it", () => {
+    const lines = [line([0, 0], [300, 0], [300, 200])]
+    expect(snapToLines({ x: 295, y: 1 }, lines, 8)).toEqual({ x: 300, y: 0 })
+    expect(snapToLines({ x: 4, y: -3 }, lines, 8)).toEqual({ x: 0, y: 0 })
+    // too far from the vertex: the line
+    expect(snapToLines({ x: 290, y: 1 }, lines, 8)).toEqual({ x: 290, y: 0 })
+  })
+
+  test("of two close lines the nearer one is taken, not the other's vertex", () => {
+    const lines = [line([0, 0], [300, 0]), line([150, 5], [300, 5])]
+    expect(snapToLines({ x: 151, y: 1 }, lines, 8)).toEqual({ x: 151, y: 0 })
+    expect(snapToLines({ x: 151, y: 4 }, lines, 8)).toEqual({ x: 150, y: 5 })
+  })
+
+  test("two near-parallel lines read their own distance, whatever the clicks", () => {
+    // crosswalk edges 62.5 px apart, the second one 1 degree off
+    const slope = Math.tan(Math.PI / 180)
+    const lines = [
+      line([0, 0], [400, 0]),
+      line([0, 62.5], [400, 62.5 + 400 * slope])
+    ]
+    const widths = [-6, -2, 0, 3, 7].map((off) => {
+      const first = snapToLines({ x: 200, y: off }, lines, 8)
+      const y = 62.5 + 200 * slope
+      const second = snapToLines({ x: 200, y: y - off }, lines, 8)
+      expect(first).toEqual({ x: 200, y: 0 })
+      // the second point is on the second line
+      expect(second.y).toBeCloseTo(62.5 + second.x * slope, 9)
+      return distance(first, second)
+    })
+    // the clicks were up to 14 px off in all; the readings agree to 0.02 px
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.02)
+    expect(widths[2]).toBeCloseTo(62.5 + 200 * slope, 9)
   })
 })
