@@ -30,7 +30,8 @@ const BASEMAP_LINE_CATEGORIES = [
 const MANUAL_STRIPING_CATEGORIES = [
   "bike_lane_line",
   "cat_track_line",
-  "elephant_track_line"
+  "elephant_track_line",
+  "freeway_lane_line"
 ]
 
 /**

@@ -80,7 +80,8 @@ describe("test project.json creation", () => {
       ...original,
       "bike_lane_line",
       "cat_track_line",
-      "elephant_track_line"
+      "elephant_track_line",
+      "freeway_lane_line"
     ]
     expect(project.config.categories).toEqual(expected)
     expect(project.config.treeCategories.map(({ name }) => name)).toEqual(
@@ -109,7 +110,12 @@ describe("test project.json creation", () => {
       "double_yellow_line",
       "without_curb_road_edge"
     ]
-    const striping = ["bike_lane_line", "cat_track_line", "elephant_track_line"]
+    const striping = [
+      "bike_lane_line",
+      "cat_track_line",
+      "elephant_track_line",
+      "freeway_lane_line"
+    ]
     const expected = [...original, ...striping]
     const treeCategories = original.map((name) => ({ name }))
     const project = await createProject(

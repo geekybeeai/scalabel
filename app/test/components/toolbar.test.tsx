@@ -50,7 +50,8 @@ describe("Toolbar category setting", () => {
     const categories = [
       ["bike_lane_line", "bike_lane", "rgb(0, 230, 230)"],
       ["cat_track_line", "cat_track", "rgb(255, 170, 210)"],
-      ["elephant_track_line", "elephant_track", "rgb(150, 100, 255)"]
+      ["elephant_track_line", "elephant_track", "rgb(150, 100, 255)"],
+      ["freeway_lane_line", "freeway_lane", "rgb(0, 90, 255)"]
     ]
     const { getByText, getByTitle } = render(
       <ToolbarCategory

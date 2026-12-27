@@ -272,7 +272,12 @@ describe("openEditSessionHandler creates the project", () => {
 
     const projectName = `embed_${sessionId}`
     const task = await projectStore.loadTask(projectName, "000000")
-    const expected = [...original, "bike_lane_line", "elephant_track_line"]
+    const expected = [
+      ...original,
+      "bike_lane_line",
+      "elephant_track_line",
+      "freeway_lane_line"
+    ]
     expect(task.config.categories).toEqual(expected)
     expect(task.config.treeCategories.map(({ name }) => name)).toEqual(expected)
 

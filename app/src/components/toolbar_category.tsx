@@ -33,7 +33,8 @@ const CATEGORY_DISPLAY_NAME: { [name: string]: string } = {
   dashed_white_line: "dashed_line",
   bike_lane_line: "bike_lane",
   cat_track_line: "cat_track",
-  elephant_track_line: "elephant_track"
+  elephant_track_line: "elephant_track",
+  freeway_lane_line: "freeway_lane"
 }
 
 /**

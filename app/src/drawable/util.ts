@@ -104,7 +104,8 @@ const CATEGORY_NAME_COLOR_MAP: { [name: string]: number[] } = {
   solid_single_line:      [255, 215, 0],    // yellow
   bike_lane_line: [0, 230, 230],
   cat_track_line: [255, 170, 210],
-  elephant_track_line: [150, 100, 255]
+  elephant_track_line: [150, 100, 255],
+  freeway_lane_line: [0, 90, 255]
 }
 
 /**
