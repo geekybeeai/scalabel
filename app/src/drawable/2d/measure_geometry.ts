@@ -197,9 +197,17 @@ export interface SnapLine {
 }
 
 /**
+ * How far a vertex or end pulls a point along its line, as a share of the snap
+ * radius. Less than the line's own reach: a click right on a line stays where
+ * it is along it, so a width between two lines is not measured askew.
+ */
+export const VERTEX_REACH = 0.5
+
+/**
  * Where a measured point lands: on the nearest line within `radius`, at that
- * line's nearest vertex or end when one is within `radius` too, else at the
- * nearest point along it. A point with no line that close stays where it is.
+ * line's nearest vertex or end when one is within `VERTEX_REACH` of it, else at
+ * the nearest point along it. A point with no line that close stays where it
+ * is.
  *
  * The nearest line is chosen first, so a click on one line of a close pair is
  * never pulled over to a vertex of the other.
@@ -233,7 +241,7 @@ export function snapToLines(
   if (on === null || line === null) {
     return { x: p.x, y: p.y }
   }
-  let nearest = radius
+  let nearest = radius * VERTEX_REACH
   for (const vertex of line.vertices) {
     const d = distance(vertex, p)
     if (d <= nearest) {

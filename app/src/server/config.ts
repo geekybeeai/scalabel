@@ -76,6 +76,12 @@ export function parseConfig(configPath: string): ServerConfig {
   userConfig.http = { ...http, ...userConfig.http }
   userConfig.storage = { ...storage, ...userConfig.storage }
 
+  // A blank "embed:", or one whose settings lost their indent, would be filled
+  // from the defaults below, and the server would start open by mistake
+  if (_.has(userConfig, "embed") && !_.isPlainObject(userConfig.embed)) {
+    throw new Error("embed in config must hold its settings, such as embed.only")
+  }
+
   // Set the default object fields
   _.keys(defaults.serverConfig).forEach((field) => {
     if (_.has(userConfig, field)) {
@@ -126,7 +132,7 @@ function validateCognitoConfig(cognito: CognitoConfig | undefined): void {
  *
  * @param {ServerConfig} config
  */
-async function validateConfig(config: ServerConfig): Promise<void> {
+export async function validateConfig(config: ServerConfig): Promise<void> {
   if (config.storage.type === StorageType.LOCAL) {
     if (
       config.storage.itemDir !== "" &&
@@ -139,9 +145,16 @@ async function validateConfig(config: ServerConfig): Promise<void> {
     }
   }
 
-  // (anything but true or false would leave the server open by mistake)
-  if (typeof (config.embed?.only ?? false) !== "boolean") {
-    throw new Error("embed.only must be true or false in config")
+  // The key may be missing (the default, off), but not blank or anything else:
+  // that would leave the server open by mistake. A blank value is read as null.
+  const embedOnly: unknown = config.embed?.only
+  if (embedOnly !== undefined && typeof embedOnly !== "boolean") {
+    throw new Error("embed.only must be true or false in config, not blank")
+  }
+  // The sign-in ends on the project pages, which such a server does not have:
+  // its calls would ask for a token nobody can get.
+  if (embedOnly === true && config.user.on) {
+    throw new Error("embed.only and user.on cannot both be true in config")
   }
 
   if (config.user.on) {

@@ -1,6 +1,11 @@
 import * as fs from "fs-extra"
 
-import { createProject, createTasks } from "../../src/server/create_project"
+import { FormField } from "../../src/const/project"
+import {
+  createProject,
+  createTasks,
+  parseForm
+} from "../../src/server/create_project"
 import { serverConfig } from "../../src/server/defaults"
 import {
   convertLabelsToExport,
@@ -53,6 +58,29 @@ beforeAll(() => {
 
 afterAll(() => {
   fs.removeSync(dataDir)
+})
+
+describe("the name of a new project", () => {
+  const fields = (name: string): { [key: string]: string } => ({
+    [FormField.PROJECT_NAME]: name,
+    [FormField.ITEM_TYPE]: "image",
+    [FormField.LABEL_TYPE]: "polyline2d",
+    [FormField.TASK_SIZE]: "1"
+  })
+
+  test.each(["site\\north", "site/north", "..", "../../x"])(
+    "%j is refused: it could not be deleted by that name",
+    async (name) => {
+      await expect(parseForm(fields(name), projectStore)).rejects.toThrow(
+        "without /"
+      )
+    }
+  )
+
+  test("an ordinary name is taken as before", async () => {
+    const form = await parseForm(fields("site north*2"), projectStore)
+    expect(form.projectName).toBe("site_north*2")
+  })
 })
 
 describe("test project.json creation", () => {

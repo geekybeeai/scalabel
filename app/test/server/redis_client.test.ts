@@ -39,6 +39,21 @@ describe("Test redis functions that are not tested elsewhere", () => {
     expect(await client.getSetMembers(setName)).toEqual([])
   })
 
+  test("Keys with a prefix: its wildcard characters are taken literally", async () => {
+    const keys = ["pre*a:1", "pre?a:1", "pre[ab]:1", "pre\\a:1", "preXa:1"]
+    for (const key of keys) {
+      await client.set(key, "value")
+    }
+    for (const key of keys) {
+      const prefix = key.slice(0, -1)
+      expect(await client.getKeysWithPrefix(prefix)).toEqual([key])
+    }
+    expect((await client.getKeysWithPrefix("pre")).sort()).toEqual(keys.sort())
+    for (const key of keys) {
+      await client.del(key)
+    }
+  })
+
   test("Test redis exists", async () => {
     const key = "testExistsKey"
     await client.set(key, "value")

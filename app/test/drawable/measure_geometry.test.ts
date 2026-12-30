@@ -150,10 +150,23 @@ describe("snapping a measured point to the lines", () => {
 
   test("a vertex or an end is preferred to the line beside it", () => {
     const lines = [line([0, 0], [300, 0], [300, 200])]
-    expect(snapToLines({ x: 295, y: 1 }, lines, 8)).toEqual({ x: 300, y: 0 })
-    expect(snapToLines({ x: 4, y: -3 }, lines, 8)).toEqual({ x: 0, y: 0 })
-    // too far from the vertex: the line
-    expect(snapToLines({ x: 290, y: 1 }, lines, 8)).toEqual({ x: 290, y: 0 })
+    expect(snapToLines({ x: 297, y: 1 }, lines, 8)).toEqual({ x: 300, y: 0 })
+    expect(snapToLines({ x: 2, y: -3 }, lines, 8)).toEqual({ x: 0, y: 0 })
+    // beyond the end of the line the end is the nearest point, at full reach
+    expect(snapToLines({ x: -6, y: -3 }, lines, 8)).toEqual({ x: 0, y: 0 })
+    // too far from the vertex (over half the reach): the line
+    expect(snapToLines({ x: 295, y: 1 }, lines, 8)).toEqual({ x: 295, y: 0 })
+  })
+
+  test("vertices either side of the clicks do not turn a width askew", () => {
+    // 30 px apart, a vertex 7 px left of the click on one, 7 px right on the other
+    const lines = [
+      line([0, 0], [193, 0], [400, 0]),
+      line([0, 30], [207, 30], [400, 30])
+    ]
+    const first = snapToLines({ x: 200, y: 0 }, lines, 8)
+    const second = snapToLines({ x: 200, y: 30 }, lines, 8)
+    expect(distance(first, second)).toBe(30)
   })
 
   test("of two close lines the nearer one is taken, not the other's vertex", () => {

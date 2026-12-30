@@ -192,6 +192,8 @@ describe("measure a line", () => {
       ],
       1
     )
+    // (a new line is selected, and a selected line stays on screen)
+    Session.dispatch(action.changeSelect({ labels: {} }))
     expect(
       findMeasuredLine({ x: 50, y: 2 }, 20, {
         ...visible,
@@ -320,6 +322,42 @@ describe("a measured point snaps to the drawn lines", () => {
     expect(drawHistory.canUndo()).toBe(false)
   })
 
+  test("to a selected line that stays on screen while labels or its type are hidden", () => {
+    seedLine("a", [
+      [0, 0],
+      [300, 0]
+    ])
+    seedLine("b", [
+      [0, 50],
+      [300, 50]
+    ])
+    Session.dispatch(action.changeSelect({ labels: { 0: ["a"] } }))
+    const views = [
+      { ...visible, hideLabels: true },
+      { ...visible, hiddenLabelTypes: [LabelTypeName.POLYLINE_2D as string] }
+    ]
+    for (const view of views) {
+      expect(snapMeasurePoint({ x: 150, y: 5 }, 8, view)).toEqual({
+        x: 150,
+        y: 0
+      })
+      expect(findMeasuredLine({ x: 150, y: 5 }, 8, view)?.labelId).toBe("a")
+      // the line that is not selected is not drawn, so not measured
+      expect(snapMeasurePoint({ x: 150, y: 45 }, 8, view)).toEqual({
+        x: 150,
+        y: 45
+      })
+      expect(findMeasuredLine({ x: 150, y: 45 }, 8, view)).toBeNull()
+    }
+    // a hidden category hides a selected line too
+    expect(
+      snapMeasurePoint({ x: 150, y: 5 }, 8, {
+        ...visible,
+        hiddenCategories: [0]
+      })
+    ).toEqual({ x: 150, y: 5 })
+  })
+
   test("onto a curve as drawn, never onto its control points", () => {
     seedCurvedLine("curved")
     // the control point (150, 0) is off the curve
@@ -327,7 +365,7 @@ describe("a measured point snaps to the drawn lines", () => {
     expect(on).not.toEqual({ x: 150, y: 0 })
     expect(on.y).toBeGreaterThan(5)
     // the curve's ends are vertices
-    expect(snapMeasurePoint({ x: 197, y: 96 }, 8, visible)).toEqual({
+    expect(snapMeasurePoint({ x: 199, y: 97 }, 8, visible)).toEqual({
       x: 200,
       y: 100
     })

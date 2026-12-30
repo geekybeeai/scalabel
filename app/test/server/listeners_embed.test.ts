@@ -514,36 +514,36 @@ describe("closeEditSessionHandler", () => {
   })
 })
 
+/**
+ * An app with the server's own routes, as `main.ts` makes it.
+ *
+ * @param dataDir the storage folder; its items folder holds the served items
+ * @param only the `embed.only` setting
+ */
+function makeApp(dataDir: string, only: boolean): express.Application {
+  const itemDir = path.join(dataDir, "items")
+  const config: ServerConfig = {
+    ...serverConfig,
+    storage: { ...serverConfig.storage, data: dataDir, itemDir },
+    embed: { only, cleanupIntervalMinutes: 60, sessionTtlMinutes: 1440 }
+  }
+  const app = express()
+  registerRoutes(config, app, makeListeners(dataDir, config).listeners)
+  return app
+}
+
 describe("which routes the server has", () => {
   const sessionId = "550e8400-e29b-41d4-a716-446655440020"
   const otherProject = "annotators"
   let dataDir: string
-  let itemDir: string
   let embedApp: express.Application
   let fullApp: express.Application
 
-  /**
-   * An app with the server's own routes, as `main.ts` makes it.
-   *
-   * @param only the `embed.only` setting
-   */
-  function makeApp(only: boolean): express.Application {
-    const config: ServerConfig = {
-      ...serverConfig,
-      storage: { ...serverConfig.storage, data: dataDir, itemDir },
-      embed: { only, cleanupIntervalMinutes: 60, sessionTtlMinutes: 1440 }
-    }
-    const app = express()
-    registerRoutes(config, app, makeListeners(dataDir, config).listeners)
-    return app
-  }
-
   beforeAll(() => {
     dataDir = getTestDir("embed-routes-data")
-    itemDir = path.join(dataDir, "items")
-    fs.outputFileSync(path.join(itemDir, "a.txt"), "item")
-    embedApp = makeApp(true)
-    fullApp = makeApp(false)
+    fs.outputFileSync(path.join(dataDir, "items", "a.txt"), "item")
+    embedApp = makeApp(dataDir, true)
+    fullApp = makeApp(dataDir, false)
   })
 
   beforeEach(() => {
@@ -673,6 +673,111 @@ describe("which routes the server has", () => {
     )
     expect(deleted.status).toBe(200)
     expect(otherIsThere()).toBe(false)
+  })
+})
+
+describe("names and exports", () => {
+  const sessionId = "550e8400-e29b-41d4-a716-446655440030"
+  const otherProject = "annotators"
+  let dataDir: string
+  let embedApp: express.Application
+  let fullApp: express.Application
+
+  beforeAll(() => {
+    dataDir = getTestDir("embed-names-data")
+    embedApp = makeApp(dataDir, true)
+    fullApp = makeApp(dataDir, false)
+  })
+
+  afterAll(() => {
+    fs.removeSync(dataDir)
+  })
+
+  test("the export of a closed or unknown session is 404, not an empty one", async () => {
+    const query = `?project_name=embed_${sessionId}`
+    for (const app of [embedApp, fullApp]) {
+      const response = await request(app).get(`/getExport${query}`)
+      expect(response.status).toBe(404)
+      expect(response.text).not.toContain("frames")
+    }
+  })
+
+  test("an export that fails is 500, not a session without lines", async () => {
+    const id = "550e8400-e29b-41d4-a716-446655440021"
+    await request(embedApp)
+      .post("/openEditSession")
+      .send({
+        sessionId: id,
+        annotations: {
+          frames: [{ name: "x.png", url: "x.png", labels: [] }],
+          config: { categories: [{ name: "lane" }], attributes: [] }
+        }
+      })
+    for (const method of ["getTasksInProject", "loadState"] as const) {
+      const broken = jest
+        .spyOn(ProjectStore.prototype, method)
+        .mockRejectedValue(new Error("storage away"))
+      try {
+        const response = await request(embedApp).get(
+          `/getExport?project_name=embed_${id}`
+        )
+        expect(response.status).toBe(500)
+        expect(response.text).not.toContain("frames")
+      } finally {
+        broken.mockRestore()
+      }
+    }
+  })
+
+  test.each([
+    "/getExport?project_name=",
+    "/getTileData?project_name=",
+    "/stats?name=",
+    "/getDashboardContents?name=",
+    "/getTaskMetaData?task_id=000000&project_name="
+  ])("%s refuses a name with a path in it, in every mode", async (url) => {
+    const has = jest.spyOn(FileStorage.prototype, "hasKey")
+    const list = jest.spyOn(FileStorage.prototype, "listKeys")
+    try {
+      for (const name of ["../../other/projects/x", "..", "a/b", ""]) {
+        const response = await request(fullApp).get(
+          url + encodeURIComponent(name)
+        )
+        expect(response.status).toBe(400)
+      }
+      expect(has).not.toHaveBeenCalled()
+      expect(list).not.toHaveBeenCalled()
+    } finally {
+      has.mockRestore()
+      list.mockRestore()
+    }
+  })
+
+  test("/getTaskMetaData refuses a task id with a path in it", async () => {
+    const response = await request(fullApp).get(
+      `/getTaskMetaData?project_name=${otherProject}&task_id=../../x`
+    )
+    expect(response.status).toBe(400)
+  })
+
+  test("deleting a project leaves the unsaved edits of one with a longer name", async () => {
+    const client = RedisClient.prototype
+    const made = makeListeners(dataDir)
+    const asked = jest.spyOn(RedisCache.prototype, "getKeysWithPrefix")
+    const del = jest.spyOn(client, "del")
+    const keys = ["road", "road2"].map((name) =>
+      path.join("projects", name, "saved", "000000")
+    )
+    asked.mockImplementation(async (prefix) =>
+      keys.filter((key) => key.startsWith(prefix))
+    )
+    try {
+      await made.projectStore.deleteProject("road")
+      expect(del.mock.calls.map(([key]) => key)).toEqual([keys[0]])
+    } finally {
+      asked.mockRestore()
+      del.mockRestore()
+    }
   })
 })
 

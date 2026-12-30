@@ -164,6 +164,16 @@ export function getProjectDir(projectName: string): string {
 }
 
 /**
+ * What every key under a project's folder starts with, and no key of another
+ * project: the folder and the separator after it
+ *
+ * @param projectName
+ */
+export function getProjectKeyPrefix(projectName: string): string {
+  return getProjectDir(projectName) + path.sep
+}
+
+/**
  * Gets key of file with project data
  *
  * @param projectName
@@ -201,6 +211,15 @@ export function getTaskDir(projectName: string): string {
 }
 
 /**
+ * Gets directory with the saved states of a project, one folder per task
+ *
+ * @param projectName
+ */
+export function getSavedDir(projectName: string): string {
+  return path.join(StorageStructure.PROJECT, projectName, "saved")
+}
+
+/**
  * Gets name of submission directory for a given task
  *
  * @param projectName
@@ -208,7 +227,7 @@ export function getTaskDir(projectName: string): string {
  * @param taskId
  */
 export function getSaveDir(projectName: string, taskId: string): string {
-  return path.join(StorageStructure.PROJECT, projectName, "saved", taskId)
+  return path.join(getSavedDir(projectName), taskId)
 }
 
 /**

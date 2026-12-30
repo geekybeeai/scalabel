@@ -158,6 +158,40 @@ export class ProjectStore {
   }
 
   /**
+   * When a project was last worked on: the time of its newest saved state, or
+   * of its creation when that is later (or nothing was saved yet). Edits wait
+   * in Redis before they are saved, so while some wait it is now.
+   *
+   * @param projectName
+   * @returns ms since epoch, or undefined when it cannot be told
+   */
+  public async getLastActivityMs(
+    projectName: string
+  ): Promise<number | undefined> {
+    const waiting = await this.redisStore.getKeysWithPrefix(
+      path.getProjectKeyPrefix(projectName)
+    )
+    if (waiting.some((key) => path.checkRedisReminderKey(key))) {
+      return Date.now()
+    }
+    const keys = [path.getProjectKey(projectName)]
+    const taskDirs = await this.storage.listKeys(
+      path.getSavedDir(projectName),
+      true
+    )
+    for (const taskDir of taskDirs) {
+      // (the names are times, so the last one is the newest)
+      const saved = await this.storage.listKeys(taskDir, false)
+      keys.push(...saved.slice(-1))
+    }
+    const times = await Promise.all(
+      keys.map(async (key) => await this.storage.modifiedTime(key))
+    )
+    const known = times.filter((time): time is number => time !== undefined)
+    return known.length > 0 ? Math.max(...known) : undefined
+  }
+
+  /**
    * Checks whether project name is unique
    *
    * @param projectName
@@ -387,8 +421,9 @@ export class ProjectStore {
       throw new Error("Delete failed: not a project name")
     }
     const projectDir = path.getProjectDir(projectName)
+    // (with the separator: "road" must not take the keys of "road2")
     const toDeleteRedisKeys = await this.redisStore.getKeysWithPrefix(
-      projectDir
+      path.getProjectKeyPrefix(projectName)
     )
     await Promise.all(
       toDeleteRedisKeys.map(async (key) => await this.redisStore.del(key))

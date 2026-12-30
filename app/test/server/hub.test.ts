@@ -173,6 +173,47 @@ describe("a server for embedded edit sessions only", () => {
   })
 })
 
+describe("a server for every project", () => {
+  test.each([
+    ["../../other/projects/x", "000000"],
+    ["a/b", "000000"],
+    ["", "000000"],
+    ["testProject", "../../other"],
+    ["testProject", "0"]
+  ])("an edit of %j, task %j, is refused", async (name, task) => {
+    await expect(
+      hub.actionUpdate(
+        {
+          projectName: name,
+          taskId: task,
+          sessionId,
+          actions: { actions: [getRandomBox2dAction()], id: actionListId },
+          bot: false
+        },
+        mockSocket
+      )
+    ).rejects.toThrow("refused")
+    expect(mockProjectStore.loadStateMetadata).not.toHaveBeenCalled()
+  })
+
+  test("registering outside the projects folder is refused", async () => {
+    await expect(
+      hub.register(
+        {
+          projectName: "../../other/projects/x",
+          taskIndex: 0,
+          sessionId,
+          userId,
+          address: "",
+          bot: false
+        },
+        mockSocket
+      )
+    ).rejects.toThrow("refused")
+    expect(mockProjectStore.loadState).not.toHaveBeenCalled()
+  })
+})
+
 describe("edits that reach the server together", () => {
   /** a store whose loads and saves take time, as the real one */
   function slowStore(): { state: State; saves: number } {

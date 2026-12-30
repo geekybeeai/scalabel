@@ -36,6 +36,22 @@ export class FileStorage extends Storage {
   }
 
   /**
+   * When the file of a key was last written
+   *
+   * @param key relative path of file
+   */
+  public async modifiedTime(key: string): Promise<number | undefined> {
+    try {
+      return (await fs.stat(this.fullFile(key))).mtimeMs
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return undefined
+      }
+      throw error
+    }
+  }
+
+  /**
    * Lists keys of files at directory specified by prefix
    *
    * @param {string} prefix: relative path of directory

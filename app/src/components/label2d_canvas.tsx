@@ -1598,6 +1598,23 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
   }
 
   /**
+   * Alt went down or up with the mouse at rest: the live end of the distance
+   * follows at once, so the readout shows what a click would record.
+   *
+   * @param altKey whether Alt is held now
+   */
+  private refreshMeasureCursor(altKey: boolean): void {
+    if (!isMeasureRunning() || this._lastClientPos === null) {
+      return
+    }
+    const mousePos = this.getMousePos({
+      clientX: this._lastClientPos.x,
+      clientY: this._lastClientPos.y
+    })
+    setMeasureCursor(this.measurePoint(mousePos, altKey))
+  }
+
+  /**
    * Take a measure-tool click: a point of the two-point distance, or the line
    * whose length is wanted. Read only: no label changes.
    *
@@ -1982,6 +1999,10 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
         clientX: this._lastClientPos.x,
         clientY: this._lastClientPos.y
       })
+    }
+
+    if (e.key === Key.ALT) {
+      this.refreshMeasureCursor(e.altKey)
     }
 
     if (e.key === Key.ESCAPE && isSegmentDeleteActive()) {
@@ -2795,6 +2816,9 @@ export class Label2dCanvas extends DrawableCanvas<Props> {
     if (key === Key.CONTROL || key === Key.META) {
       // Control or command
       this.setDefaultCursor()
+    }
+    if (key === Key.ALT) {
+      this.refreshMeasureCursor(e.altKey)
     }
     this._labelList.onDrawableUpdate()
   }

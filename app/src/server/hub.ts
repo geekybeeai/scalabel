@@ -8,7 +8,7 @@ import { ServerConfig } from "../types/config"
 import { RegisterMessageType, SyncActionMessageType } from "../types/message"
 import { StateMetadata } from "../types/project"
 import Logger from "./logger"
-import { isEmbedProjectName, isTaskId } from "./names"
+import { isEmbedProjectName, isSingleFolderName, isTaskId } from "./names"
 import * as path from "./path"
 import { ProjectStore } from "./project_store"
 import { RedisPubSub } from "./redis_pub_sub"
@@ -134,18 +134,18 @@ export class Hub {
   }
 
   /**
-   * Stop a message for anything but an embedded edit session, when the server
-   * serves only those. Both names end up in storage paths, so the task id is
-   * checked too.
+   * Stop a message whose project name or task id is not one: both end up in
+   * storage paths. When the server serves only embedded edit sessions, a
+   * message for anything else is stopped too.
    *
    * @param projectName
    * @param taskId
    */
   private checkTaskAllowed(projectName: unknown, taskId: unknown): void {
-    if (
-      this.embedOnly &&
-      !(isEmbedProjectName(projectName) && isTaskId(taskId))
-    ) {
+    if (!isSingleFolderName(projectName) || !isTaskId(taskId)) {
+      throw new Error("Socket message refused: not a project and task")
+    }
+    if (this.embedOnly && !isEmbedProjectName(projectName)) {
       throw new Error("Socket message refused: not an edit session")
     }
   }

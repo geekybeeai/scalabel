@@ -132,7 +132,7 @@ test("a width reads the distance between the two lines, live and clicked", () =>
 })
 
 test("a line's end is preferred", () => {
-  click(495, 203)
+  click(497, 202)
   expect(getMeasurePoints().first).toEqual({ x: 500, y: 200 })
 })
 
@@ -146,6 +146,24 @@ test("with Alt held the points stay where they are put", () => {
   expect(getMeasurePoints().cursor).toEqual({ x: 300, y: 262 })
   click(300, 267, true)
   expect(getMeasurePoints().second).toEqual({ x: 300, y: 267 })
+})
+
+test("Alt pressed or let go with the mouse at rest: the readout follows", () => {
+  const alt = (type: string, held: boolean): KeyboardEvent =>
+    new KeyboardEvent(type, { key: "Alt", altKey: held })
+  // nothing is measured yet: nothing changes
+  move(300, 205)
+  canvasRef.current?.onKeyDown(alt("keydown", true))
+  canvasRef.current?.onKeyUp(alt("keyup", false))
+  expect(getMeasurePoints().cursor).toBeNull()
+
+  click(300, 205)
+  move(300, 256)
+  expect(getMeasurePoints().cursor).toEqual({ x: 300, y: 262 })
+  canvasRef.current?.onKeyDown(alt("keydown", true))
+  expect(getMeasurePoints().cursor).toEqual({ x: 300, y: 256 })
+  canvasRef.current?.onKeyUp(alt("keyup", false))
+  expect(getMeasurePoints().cursor).toEqual({ x: 300, y: 262 })
 })
 
 test("the reach is the same on screen at every zoom", () => {

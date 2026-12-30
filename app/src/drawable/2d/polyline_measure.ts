@@ -103,20 +103,19 @@ interface VisibleLine {
 
 /**
  * The lines on screen: polylines and polygons whose type and category are not
- * hidden.
+ * hidden. As the canvas draws them (`Label2DList.isDisplayed`), a selected line
+ * stays on screen when the labels or its type are hidden.
  *
  * @param visibility the viewer's visibility filter
  */
 function visibleLines(visibility?: CutVisibilityFilter): VisibleLine[] {
-  if (visibility?.hideLabels === true) {
-    return []
-  }
   const state = getState()
   const itemIndex = state.user.select.item
   const item = state.task.items[itemIndex]
   if (item === undefined) {
     return []
   }
+  const selected = state.user.select.labels[itemIndex] ?? []
   const lines: VisibleLine[] = []
   for (const labelId of Object.keys(item.labels)) {
     const label = item.labels[labelId]
@@ -126,7 +125,12 @@ function visibleLines(visibility?: CutVisibilityFilter): VisibleLine[] {
     ) {
       continue
     }
-    if (visibility?.hiddenLabelTypes.includes(label.type) === true) {
+    if (
+      visibility !== undefined &&
+      (visibility.hideLabels ||
+        visibility.hiddenLabelTypes.includes(label.type)) &&
+      !selected.includes(labelId)
+    ) {
       continue
     }
     if (visibility?.hiddenCategories.includes(label.category[0]) === true) {

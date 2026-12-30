@@ -9,7 +9,8 @@ storage:
 # that reaps abandoned embed_* projects. Values shown are the defaults.
 # With "only: true" the server serves embedded edit sessions and nothing else:
 # the project pages and calls (list, create, delete, dashboard, items) answer
-# 404, and only embed_<uuid> projects can be read or edited.
+# 404, and only embed_<uuid> projects can be read or edited. It cannot be used
+# together with "user: on: true", whose sign-in needs those pages.
 # embed:
 #     only: false
 #     cleanupIntervalMinutes: 60
