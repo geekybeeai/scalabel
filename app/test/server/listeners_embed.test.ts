@@ -791,6 +791,64 @@ describe("names and exports", () => {
   })
 })
 
+describe("an error of a request", () => {
+  const id = "550e8400-e29b-41d4-a716-446655440022"
+  let dataDir: string
+  let app: express.Application
+
+  beforeAll(() => {
+    dataDir = getTestDir("error-text-data")
+    app = makeApp(dataDir, false)
+  })
+
+  afterAll(() => {
+    fs.removeSync(dataDir)
+  })
+
+  const open = async (): Promise<request.Response> =>
+    await request(app)
+      .post("/openEditSession")
+      .send({
+        sessionId: id,
+        annotations: {
+          frames: [{ name: "x.png", url: "x.png", labels: [] }],
+          config: { categories: [{ name: "lane" }], attributes: [] }
+        }
+      })
+  const close = async (): Promise<request.Response> =>
+    await request(app).post(`/closeEditSession?sessionId=${id}`)
+  const stats = async (): Promise<request.Response> =>
+    await request(app).get(`/stats?name=embed_${id}`)
+  const dashboard = async (): Promise<request.Response> =>
+    await request(app).get(`/getDashboardContents?name=embed_${id}`)
+
+  test("is 500 without its text, which can hold the server's paths", async () => {
+    const steps = [
+      ["saveProject", open, 200],
+      ["loadTaskStates", stats, 200],
+      ["loadProjectInfo", dashboard, 200],
+      ["deleteProject", close, 204]
+    ] as const
+    for (const [method, ask, answered] of steps) {
+      const broken = jest
+        .spyOn(ProjectStore.prototype, method)
+        .mockRejectedValue(new Error("ENOENT: /srv/data/projects"))
+      try {
+        const response = await ask()
+        expect(response.status).toBe(500)
+        expect(response.text).toBe("Something went wrong")
+      } finally {
+        broken.mockRestore()
+      }
+      expect((await ask()).status).toBe(answered)
+    }
+    // (the project is gone now, and its file's path is not said)
+    const response = await dashboard()
+    expect(response.status).toBe(500)
+    expect(response.text).toBe("Something went wrong")
+  })
+})
+
 describe("the label page of a server with embed.only", () => {
   test("is served at the address openEditSession gives", async () => {
     const root = path.resolve(getTestDir("embed-label-page"))

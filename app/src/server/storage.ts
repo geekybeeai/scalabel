@@ -115,7 +115,13 @@ export abstract class Storage {
    */
   public async saveWithBackup(key: string, value: string): Promise<void> {
     const fileKey = pathUtil.getFileKey(key)
-    await this.save(fileKey, value)
+    try {
+      await this.save(fileKey, value)
+    } catch (error) {
+      // What a full disk leaves of the file would be read as the newest state
+      await this.delete(fileKey + this.keyExt()).catch(() => {})
+      throw error
+    }
     // Check whether there are more than MAX_HISTORIES entries in the folder
     // If so, delete the old ones
     const keys = await this.listKeys(key, false)

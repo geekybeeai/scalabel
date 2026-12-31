@@ -2,6 +2,7 @@ import { promisify } from "util"
 
 import { RedisConfig } from "../types/config"
 import Logger from "./logger"
+import { toError } from "./middleware/asyncHandler"
 import * as path from "./path"
 import { RedisClient } from "./redis_client"
 import { Storage } from "./storage"
@@ -176,12 +177,10 @@ export class RedisCache {
       if (this.writebackCount > 0 && counter >= this.writebackCount) {
         // When the writing counter is greater than cacheLimit,
         // write back to storage
-        this.writeback(key, value)
-          .then(
-            () => {},
-            () => {}
-          )
-          .catch(() => {})
+        this.writeback(key, value).catch((reason: unknown) => {
+          // (the reminder set below has it written again)
+          this.logFailedWriteback(key, reason)
+        })
         counter = 0
       }
       args.push([reminderKey, counter.toString(), this.writebackTime])
@@ -191,8 +190,23 @@ export class RedisCache {
   }
 
   /**
+   * Log a value that did not get to storage
+   *
+   * @param key
+   * @param reason
+   */
+  private logFailedWriteback(key: string, reason: unknown): void {
+    Logger.error(
+      new Error(`Failed to write back ${key}: ${toError(reason).message}`)
+    )
+  }
+
+  /**
    * Check that the key is from a reminder expiring
    * Not from a normal key or meta key expiring
+   * The reminder is gone by then, so when the value cannot be written it is set
+   * again: the write is tried once more after writebackTime, and until then the
+   * edits still count as waiting
    *
    * @param reminderKey
    */
@@ -201,11 +215,16 @@ export class RedisCache {
       return
     }
     const baseKey = path.getRedisBaseKey(reminderKey)
-    const value = await this.get(baseKey, false)
-    if (value === null) {
-      Logger.info(`Failed to get expired key ${baseKey}`)
-      return
+    try {
+      const value = await this.get(baseKey, false)
+      if (value === null) {
+        Logger.info(`Failed to get expired key ${baseKey}`)
+        return
+      }
+      await this.writeback(baseKey, value)
+    } catch (error) {
+      this.logFailedWriteback(baseKey, error)
+      await this.client.psetex(reminderKey, this.writebackTime * 1000, "0")
     }
-    await this.writeback(baseKey, value)
   }
 }

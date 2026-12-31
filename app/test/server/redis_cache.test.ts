@@ -3,7 +3,13 @@ import _ from "lodash"
 
 import { index2str } from "../../src/common/util"
 import { FileStorage } from "../../src/server/file_storage"
-import { getFileKey, getRedisMetaKey, getTestDir } from "../../src/server/path"
+import Logger from "../../src/server/logger"
+import {
+  getFileKey,
+  getRedisMetaKey,
+  getRedisReminderKey,
+  getTestDir
+} from "../../src/server/path"
 import { RedisCache } from "../../src/server/redis_cache"
 import { RedisClient } from "../../src/server/redis_client"
 import { ServerConfig } from "../../src/types/config"
@@ -135,6 +141,72 @@ describe("Test redis cache", () => {
     for (let i = 0; i < 5; i++) {
       await defaultStore.del(keys[i])
     }
+  })
+})
+
+describe("a value that cannot be written to storage", () => {
+  const failDir = getTestDir("test-data-redis-fail")
+  let store: RedisCache
+  let failing: FileStorage
+  let logged: jest.SpyInstance
+
+  beforeEach(() => {
+    failing = new FileStorage(failDir)
+    store = new RedisCache(
+      { ...config.redis, writebackTime: 0.5, writebackCount: 0 },
+      failing,
+      client
+    )
+    logged = jest.spyOn(Logger, "error").mockImplementation(() => undefined)
+  })
+
+  afterEach(() => {
+    logged.mockRestore()
+    fs.removeSync(failDir)
+  })
+
+  test("is written later, and counts as waiting until then", async () => {
+    const write = failing.save.bind(failing)
+    let tries = 0
+    const failed = new Promise<void>((resolve) => {
+      jest.spyOn(failing, "save").mockImplementation(async (key, value) => {
+        // (reminders of the other tests go off here too)
+        if (key.startsWith("failKey") && ++tries === 1) {
+          resolve()
+          throw new Error("disk full")
+        }
+        await write(key, value)
+      })
+    })
+    await store.set("failKey", "the last edits")
+    await failed
+    await sleep(100)
+    expect(
+      logged.mock.calls.map(([error]) => (error as Error).message)
+    ).toEqual(["Failed to write back failKey: disk full"])
+    expect(await client.get(getRedisReminderKey("failKey"))).toBe("0")
+    expect(await failing.listKeys("failKey")).toEqual([])
+
+    await sleep(1000)
+    const [saved] = await failing.listKeys("failKey")
+    expect(await failing.load(saved)).toBe("the last edits")
+    expect(tries).toBe(2)
+    expect(await client.get(getRedisReminderKey("failKey"))).toBe(null)
+  })
+
+  test("leaves no half-written file behind", async () => {
+    await failing.save("halfKey/1", "whole")
+    const write = jest
+      .spyOn(failing, "save")
+      .mockImplementationOnce(async (key) => {
+        fs.writeFileSync(failing.fullFile(key), "ha")
+        throw new Error("disk full")
+      })
+    await expect(store.writeback("halfKey", "half")).rejects.toThrow(
+      "disk full"
+    )
+    write.mockRestore()
+    expect(await failing.listKeys("halfKey")).toEqual(["halfKey/1"])
   })
 })
 

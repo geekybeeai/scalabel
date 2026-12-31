@@ -90,8 +90,9 @@ export class BotManager {
     }
     botData.botId = uid()
 
-    this.makeBot(botData)
+    // Saved first: a bot that runs without a record is started a second time
     await this.saveBot(botData)
+    this.makeBot(botData)
     return botData
   }
 
