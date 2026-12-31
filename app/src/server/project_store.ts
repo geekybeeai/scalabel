@@ -117,33 +117,34 @@ export class ProjectStore {
   }
 
   /**
-   * Loads state from redis if available, else memory
+   * Loads state from redis if available, else memory. The task as it was
+   * created is used only when nothing was saved yet: a saved state that cannot
+   * be read is an error. Otherwise the work saved in it would be left out
+   * without a word, and the next edit would be saved over it.
    *
    * @param projectName
    * @param taskId
    */
   public async loadState(projectName: string, taskId: string): Promise<State> {
-    let state: State
+    let state: State | undefined
 
     // First try to load from redis
     const saveDir = path.getSaveDir(projectName, taskId)
     let redisValue = null
     redisValue = await this.redisStore.get(saveDir)
     if (redisValue !== null) {
-      state = safeParseJSON(redisValue) as State
+      state = this.parseSavedState(redisValue, saveDir)
     } else {
-      // Otherwise load from storage
-      try {
-        // First, attempt loading previous submission
-        state = await this.loadSavedState(saveDir)
-      } catch {
+      // Otherwise load the previous submission from storage
+      state = await this.loadSavedState(saveDir)
+      if (state === undefined) {
         // If no submissions exist, load from task
         const taskKey = path.getTaskKey(projectName, taskId)
         state = await this.loadStateFromTask(taskKey)
       }
     }
 
-    if (state?.task !== undefined) {
+    if (state.task !== undefined) {
       addBasemapLineCategories(state.task.config)
     }
     return state
@@ -432,19 +433,34 @@ export class ProjectStore {
   }
 
   /**
-   * Loads the most recent state for the given task. If no such submission throw
-   * an error.
+   * Loads the most recent state for the given task, or undefined when
+   * nothing was saved yet.
    *
    * @param saveDir
    */
-  private async loadSavedState(saveDir: string): Promise<State> {
+  private async loadSavedState(saveDir: string): Promise<State | undefined> {
     const keys = await this.storage.listKeys(saveDir, false)
     if (keys.length === 0) {
-      throw new Error(`No submissions found in dir ${saveDir}`)
+      return undefined
     }
     Logger.info(`Reading ${keys[keys.length - 1]}\n`)
     const fields = await this.storage.load(keys[keys.length - 1])
-    return safeParseJSON(fields) as State
+    return this.parseSavedState(fields, saveDir)
+  }
+
+  /**
+   * The state in a saved value. A value that holds none, such as a file that
+   * was cut off while it was written, throws.
+   *
+   * @param value
+   * @param saveDir where it was saved, for the message
+   */
+  private parseSavedState(value: string, saveDir: string): State {
+    const state = safeParseJSON(value)
+    if (typeof state !== "object" || state === null) {
+      throw new Error(`The saved state in ${saveDir} cannot be read`)
+    }
+    return state as State
   }
 
   /**
