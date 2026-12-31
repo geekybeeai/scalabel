@@ -14,9 +14,19 @@ import { HttpException } from "../exception"
  */
 const errorHandler =
   (config: ServerConfig) =>
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  (error: HttpException, _request: Request, response: Response, _next: NextFunction) => {
-    const status = error.status != null && error.status !== 0 ? error.status : 500
+  (
+    error: HttpException,
+    _request: Request,
+    response: Response,
+    next: NextFunction
+  ) => {
+    if (response.headersSent) {
+      // (an answer already on its way: Express closes the connection)
+      next(error)
+      return
+    }
+    const status =
+      error.status != null && error.status !== 0 ? error.status : 500
     const message =
       error.message !== "" ? error.message : "Something went wrong"
     const resData: { [k: string]: string } = {

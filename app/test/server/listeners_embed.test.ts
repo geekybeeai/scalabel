@@ -583,6 +583,16 @@ describe("which routes the server has", () => {
     expect(otherIsThere()).toBe(true)
   })
 
+  test.each([
+    "/getTaskMetaData?project_name=unknown&task_id=000000",
+    "/getExport?project_name=unknown"
+  ])("GET %s of an unknown project is answered", async (url) => {
+    const response = await request(fullApp).get(url)
+    expect(response.status).toBeGreaterThanOrEqual(404)
+    const next = await request(fullApp).get("/getProjectNames")
+    expect(next.status).toBe(200)
+  })
+
   test.each(["/postProject", "/postProjectInternal", "/postTasks"])(
     "embed.only: POST %s is 404",
     async (url) => {
