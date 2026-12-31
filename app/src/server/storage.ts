@@ -2,6 +2,7 @@ import * as path from "path"
 
 import { MAX_HISTORIES } from "../const/storage"
 import Logger from "./logger"
+import { toError } from "./middleware/asyncHandler"
 import * as pathUtil from "./path"
 
 /**
@@ -124,14 +125,24 @@ export abstract class Storage {
     }
     // Check whether there are more than MAX_HISTORIES entries in the folder
     // If so, delete the old ones
-    const keys = await this.listKeys(key, false)
-    for (let i = 0; i < keys.length - MAX_HISTORIES; i += 1) {
-      await this.delete(keys[i] + this.keyExt())
+    try {
+      const keys = await this.listKeys(key, false)
+      for (let i = 0; i < keys.length - MAX_HISTORIES; i += 1) {
+        await this.delete(keys[i] + this.keyExt())
+      }
+      Logger.info(
+        `Saving ${fileKey} and ` +
+          `deleting ${Math.max(keys.length - MAX_HISTORIES, 0)} historical keys`
+      )
+    } catch (error) {
+      // The value is saved: thrown, this would have it saved again and again
+      Logger.error(
+        new Error(
+          `Saved ${fileKey}, but failed to delete historical keys: ` +
+            toError(error).message
+        )
+      )
     }
-    Logger.info(
-      `Saving ${fileKey} and ` +
-        `deleting ${Math.max(keys.length - MAX_HISTORIES, 0)} historical keys`
-    )
   }
 
   /**

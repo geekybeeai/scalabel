@@ -146,21 +146,25 @@ describe("Test redis cache", () => {
 
 describe("a value that cannot be written to storage", () => {
   const failDir = getTestDir("test-data-redis-fail")
+  // (closed after each test, so its store does not act on the next one's keys)
+  let own: RedisClient
   let store: RedisCache
   let failing: FileStorage
   let logged: jest.SpyInstance
 
   beforeEach(() => {
     failing = new FileStorage(failDir)
+    own = new RedisClient(config.redis)
     store = new RedisCache(
       { ...config.redis, writebackTime: 0.5, writebackCount: 0 },
       failing,
-      client
+      own
     )
     logged = jest.spyOn(Logger, "error").mockImplementation(() => undefined)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    await own.close()
     logged.mockRestore()
     fs.removeSync(failDir)
   })
@@ -184,14 +188,90 @@ describe("a value that cannot be written to storage", () => {
     expect(
       logged.mock.calls.map(([error]) => (error as Error).message)
     ).toEqual(["Failed to write back failKey: disk full"])
-    expect(await client.get(getRedisReminderKey("failKey"))).toBe("0")
+    expect(await own.get(getRedisReminderKey("failKey"))).toBe("0")
     expect(await failing.listKeys("failKey")).toEqual([])
 
     await sleep(1000)
     const [saved] = await failing.listKeys("failKey")
     expect(await failing.load(saved)).toBe("the last edits")
     expect(tries).toBe(2)
-    expect(await client.get(getRedisReminderKey("failKey"))).toBe(null)
+    expect(await own.get(getRedisReminderKey("failKey"))).toBe(null)
+  })
+
+  test("is written later when Redis takes no reminder either", async () => {
+    const write = failing.save.bind(failing)
+    let full = true
+    let tries = 0
+    jest.spyOn(failing, "save").mockImplementation(async (key, value) => {
+      if (key.startsWith("fullKey")) {
+        tries += 1
+        if (full) {
+          throw new Error("disk full")
+        }
+      }
+      await write(key, value)
+    })
+    await store.set("fullKey", "the last edits")
+    const refused = jest
+      .spyOn(own, "psetex")
+      .mockRejectedValue(new Error("MISCONF"))
+    try {
+      // (the reminder goes off, then the retries of the process)
+      await sleep(1400)
+      expect(tries).toBeGreaterThanOrEqual(2)
+      expect(await own.get(getRedisReminderKey("fullKey"))).toBe(null)
+      expect(store.hasFailedWriteback("full")).toBe(true)
+      expect(store.hasFailedWriteback("other")).toBe(false)
+
+      full = false
+      await sleep(800)
+      const [saved] = await failing.listKeys("fullKey")
+      expect(await failing.load(saved)).toBe("the last edits")
+      expect(store.hasFailedWriteback("full")).toBe(false)
+      const triesThen = tries
+      await sleep(800)
+      expect(tries).toBe(triesThen)
+    } finally {
+      refused.mockRestore()
+    }
+  })
+
+  test("is forgotten when its key is deleted", async () => {
+    const save = jest
+      .spyOn(failing, "save")
+      .mockRejectedValue(new Error("disk full"))
+    const refused = jest
+      .spyOn(own, "psetex")
+      .mockRejectedValue(new Error("MISCONF"))
+    try {
+      await store.set("goneKey", "edits")
+      await sleep(800)
+      expect(store.hasFailedWriteback("goneKey")).toBe(true)
+      await store.del("goneKey")
+      expect(store.hasFailedWriteback("goneKey")).toBe(false)
+      save.mockClear()
+      await sleep(800)
+      expect(
+        save.mock.calls.filter(([key]) => key.startsWith("goneKey"))
+      ).toEqual([])
+    } finally {
+      refused.mockRestore()
+    }
+  })
+
+  test("is not one whose old copies cannot be deleted", async () => {
+    for (const copy of ["1", "2", "3"]) {
+      await failing.save(`oldKey/${copy}`, copy)
+    }
+    jest.spyOn(failing, "delete").mockRejectedValue(new Error("not allowed"))
+    await store.set("oldKey", "new")
+    await sleep(1400)
+    // (saved once: no reminder, no second copy)
+    expect(await failing.listKeys("oldKey")).toHaveLength(4)
+    expect(await own.get(getRedisReminderKey("oldKey"))).toBe(null)
+    expect((logged.mock.calls[0][0] as Error).message).toContain(
+      "failed to delete historical keys: not allowed"
+    )
   })
 
   test("leaves no half-written file behind", async () => {

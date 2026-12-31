@@ -139,6 +139,20 @@ describe("cleanUpEmbedProjects", () => {
     expect(left()).toEqual([session(1)])
   })
 
+  test("a session whose edits could not be written stays, without a reminder too", async () => {
+    makeProject(session(1), { "project.json": OLD })
+    makeProject(session(2), { "project.json": OLD })
+    const failed = jest
+      .spyOn(RedisCache.prototype, "hasFailedWriteback")
+      .mockImplementation((prefix) => prefix.includes(session(1)))
+    try {
+      await cleanUpEmbedProjects(projectStore, TTL_MIN)
+      expect(left()).toEqual([session(1)])
+    } finally {
+      failed.mockRestore()
+    }
+  })
+
   test("a session whose time cannot be read stays", async () => {
     makeProject(session(1), { "project.json": OLD })
     const read = jest
