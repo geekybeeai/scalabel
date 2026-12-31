@@ -1,31 +1,26 @@
 import "source-map-support/register"
 
 import * as child from "child_process"
-import express, { Application, NextFunction, Request, Response } from "express"
+import express, { Application } from "express"
 import formidable from "formidable"
 import { createServer } from "http"
 import { Server } from "socket.io"
 
-import { Endpoint } from "../const/connection"
 import { STORAGE_FOLDERS, StorageStructure } from "../const/storage"
 import { removeListItems } from "../functional/util"
 import { ServerConfig } from "../types/config"
 import { BotManager } from "./bot_manager"
 import { readConfig } from "./config"
-import Callback from "./controller/callback"
-import { correctionGateHandler } from "./correction_gate"
 import { startEmbedCleanup } from "./embed_cleanup"
 import { Hub } from "./hub"
 import { Listeners } from "./listeners"
 import Logger from "./logger"
-import auth from "./middleware/cognitoAuth"
-import { multipartFormData as formDataMiddleware } from "./middleware/multipart"
-import errorHandler from "./middleware/errorHandler"
-import { getAbsSrcPath, getRedisConf, HTML_DIRS } from "./path"
+import { getRedisConf } from "./path"
 import { ProjectStore } from "./project_store"
 import { RedisCache } from "./redis_cache"
 import { RedisClient } from "./redis_client"
 import { RedisPubSub } from "./redis_pub_sub"
+import { registerRoutes } from "./routes"
 import { Storage } from "./storage"
 import { UserManager } from "./user_manager"
 import { makeStorage } from "./util"
@@ -40,128 +35,6 @@ declare global {
       files?: formidable.Files
     }
   }
-}
-
-/**
- * Sets up http handlers
- *
- * @param config
- * @param app
- * @param projectStore
- * @param userManager
- */
-function startHTTPServer(
-  config: ServerConfig,
-  app: Application,
-  projectStore: ProjectStore,
-  userManager: UserManager
-): void {
-  const listeners = new Listeners(projectStore, userManager, config)
-
-  // Set up middleware
-  app.use(listeners.loggingHandler)
-
-  // The dashboard disables tasks while background annotation correction is
-  // pending, but a copied/direct label URL bypasses that button. Gate both
-  // static label-page spellings before express.static can serve stale data.
-  app.get(["/label", "/label.html"], correctionGateHandler)
-
-  // Set up static handlers for serving html
-  // TODO: set up '/' endpoint
-  for (const HTMLDir of HTML_DIRS) {
-    app.use(express.static(getAbsSrcPath(HTMLDir), { extensions: ["html"] }))
-  }
-
-  // Set up handlers for serving static files
-  app.use("/img", express.static(getAbsSrcPath("/img")))
-  app.use("/css", express.static(getAbsSrcPath("/css")))
-  app.use("/js", express.static(getAbsSrcPath("/js")))
-  app.use("/favicon.ico", express.static(getAbsSrcPath("/img/favicon.ico")))
-
-  // Set up static handlers for serving items to label
-  app.use("/items", express.static(config.storage.itemDir))
-
-  const authMiddleWare = config.user.on
-    ? auth(config)
-    : (_req: Request, _res: Response, next: NextFunction) => next()
-
-  app.set("views", getAbsSrcPath("html"))
-  app.set("view engine", "ejs")
-
-  app.use(Endpoint.CALLBACK, new Callback(config).router)
-
-  // Set up get and post handlers
-  app.get(
-    Endpoint.GET_PROJECT_NAMES,
-    authMiddleWare,
-    listeners.projectNameHandler.bind(listeners)
-  )
-  app.get(
-    Endpoint.EXPORT,
-    authMiddleWare,
-    listeners.getExportHandler.bind(listeners)
-  )
-  app.get(
-    Endpoint.TILE_EXPORT,
-    authMiddleWare,
-    listeners.getTileDataHandler.bind(listeners)
-  )
-  app.get(
-    Endpoint.STATS,
-    authMiddleWare,
-    listeners.statsHandler.bind(listeners)
-  )
-  app.get(
-    Endpoint.DASHBOARD,
-    authMiddleWare,
-    listeners.dashboardHandler.bind(listeners)
-  )
-  app.get(
-    Endpoint.GET_TASK_METADATA,
-    authMiddleWare,
-    listeners.taskMetaDataHandler.bind(listeners)
-  )
-  app.get(
-    Endpoint.DELETE_PROJECT,
-    authMiddleWare,
-    listeners.deleteProjectHandler.bind(listeners)
-  )
-
-  app.post(
-    Endpoint.POST_PROJECT,
-    authMiddleWare,
-    formDataMiddleware,
-    listeners.postProjectHandler.bind(listeners)
-  )
-  app.post(
-    Endpoint.POST_PROJECT_INTERNAL,
-    authMiddleWare,
-    express.json(),
-    listeners.postProjectInternalHandler.bind(listeners)
-  )
-  app.post(
-    Endpoint.POST_TASKS,
-    authMiddleWare,
-    express.json(),
-    listeners.postTasksHandler.bind(listeners)
-  )
-  app.post(
-    Endpoint.OPEN_EDIT_SESSION,
-    authMiddleWare,
-    express.json({ limit: "50mb" }),
-    listeners.openEditSessionHandler.bind(listeners)
-  )
-  app.post(
-    Endpoint.CLOSE_EDIT_SESSION,
-    authMiddleWare,
-    listeners.closeEditSessionHandler.bind(listeners)
-  )
-  // 404 handler for unmatched routes
-  app.use((_req: Request, res: Response) => {
-    res.status(404).json({ code: "404", data: "Not found" })
-  })
-
-  app.use(errorHandler(config))
 }
 
 /**
@@ -268,7 +141,7 @@ async function startServers(
   })
 
   // Set up http handlers
-  startHTTPServer(config, app, projectStore, userManager)
+  registerRoutes(config, app, new Listeners(projectStore, userManager, config))
 
   // Set up socket.io handler
   const hub = new Hub(config, projectStore, userManager, publisher)
@@ -334,8 +207,12 @@ async function main(): Promise<void> {
   // Schedule cleanup of abandoned embed_* projects (safety net for the
   // happy-path closeEditSession flow).
   const embedCfg = config.embed ?? {
+    only: false,
     cleanupIntervalMinutes: 60,
     sessionTtlMinutes: 1440
+  }
+  if (embedCfg.only) {
+    Logger.info("embed.only is on: serving embedded edit sessions only")
   }
   startEmbedCleanup(
     projectStore,

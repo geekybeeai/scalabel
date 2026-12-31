@@ -8,7 +8,8 @@
  * Two ways to measure, chosen in the readout panel. "points": click two
  * points for the straight distance between them; until the second click the
  * cursor stands in for it, so the distance runs live, and a third click starts
- * a new measurement. "line": click a line for its length along the line,
+ * a new measurement. The canvas hands over both already snapped to the lines
+ * (`snapMeasurePoint`). "line": click a line for its length along the line,
  * curves included.
  */
 import { MeasurePt } from "../drawable/2d/measure_geometry"
@@ -105,6 +106,11 @@ export function addMeasurePoint(p: MeasurePt): void {
   notify()
 }
 
+/** Whether the first point waits for the second (the distance runs live). */
+export function isMeasureRunning(): boolean {
+  return armed && mode === "points" && first !== null && second === null
+}
+
 /**
  * Follow the cursor while the first point waits for the second (the live
  * distance). Ignored otherwise, so ordinary mouse moves notify no one.
@@ -113,7 +119,7 @@ export function addMeasurePoint(p: MeasurePt): void {
  * @returns whether the live distance changed
  */
 export function setMeasureCursor(p: MeasurePt): boolean {
-  if (!armed || mode !== "points" || first === null || second !== null) {
+  if (!isMeasureRunning()) {
     return false
   }
   if (cursor !== null && cursor.x === p.x && cursor.y === p.y) {

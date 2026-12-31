@@ -116,6 +116,27 @@ export class S3Storage extends Storage {
   }
 
   /**
+   * When the object of a key was last written
+   *
+   * @param key relative path of file
+   */
+  public async modifiedTime(key: string): Promise<number | undefined> {
+    const params = {
+      Bucket: this.bucketName,
+      Key: this.fullFile(key)
+    }
+    try {
+      const head = await this.s3.headObject(params).promise()
+      return head.LastModified?.getTime()
+    } catch (error) {
+      if ((error as AWS.AWSError).statusCode === 404) {
+        return undefined
+      }
+      throw error
+    }
+  }
+
+  /**
    * Lists keys of files at a directory specified by prefix
    * Split by files and directories
    *

@@ -115,6 +115,49 @@ test("delete", async () => {
   return await Promise.all([checkTaskKey(1, false), checkTaskKey(0, false)])
 })
 
+describe("delete stays inside the data folder", () => {
+  const root = getTestDir("test-fs-delete")
+  const inner = `${root}/data`
+  let guarded: FileStorage
+
+  beforeAll(() => {
+    guarded = new FileStorage(inner)
+    fs.outputFileSync(`${root}/beside/keep.json`, "{}")
+    fs.outputFileSync(`${root}/data-beside/keep.json`, "{}")
+    fs.outputFileSync(`${inner}/projects/a/project.json`, "{}")
+  })
+
+  afterAll(() => {
+    fs.removeSync(root)
+  })
+
+  test.each([
+    "",
+    ".",
+    "projects/..",
+    "..",
+    "../",
+    "../beside",
+    "../data-beside",
+    "projects/../../beside",
+    "../../"
+  ])("refuses %j", async (key) => {
+    await expect(guarded.delete(key)).rejects.toThrow("Delete failed")
+    expect(fs.existsSync(`${root}/beside/keep.json`)).toBe(true)
+    expect(fs.existsSync(`${root}/data-beside/keep.json`)).toBe(true)
+    expect(fs.existsSync(`${inner}/projects/a/project.json`)).toBe(true)
+  })
+
+  test("still deletes a folder inside, also one whose name starts with dots", async () => {
+    fs.outputFileSync(`${inner}/..b/x.json`, "{}")
+    await guarded.delete("..b")
+    expect(fs.existsSync(`${inner}/..b`)).toBe(false)
+    await guarded.delete("projects/a")
+    expect(fs.existsSync(`${inner}/projects/a`)).toBe(false)
+    expect(fs.existsSync(`${inner}/projects`)).toBe(true)
+  })
+})
+
 /**
  * tests if task with index exists
  *

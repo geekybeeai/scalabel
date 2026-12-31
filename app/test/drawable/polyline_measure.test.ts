@@ -23,7 +23,8 @@ import { disarmOneShotTools } from "../../src/common/tool_arming"
 import { LabelTypeName } from "../../src/const/common"
 import {
   currentMeasuredLine,
-  findMeasuredLine
+  findMeasuredLine,
+  snapMeasurePoint
 } from "../../src/drawable/2d/polyline_measure"
 import { makeLabel, makePathPoint2D } from "../../src/functional/states"
 import { PathPointType } from "../../src/types/state"
@@ -191,6 +192,8 @@ describe("measure a line", () => {
       ],
       1
     )
+    // (a new line is selected, and a selected line stays on screen)
+    Session.dispatch(action.changeSelect({ labels: {} }))
     expect(
       findMeasuredLine({ x: 50, y: 2 }, 20, {
         ...visible,
@@ -276,5 +279,108 @@ describe("measure a line", () => {
     armFreeform()
     expect(isMeasureMode()).toBe(false)
     resetFreeform()
+  })
+})
+
+describe("a measured point snaps to the drawn lines", () => {
+  beforeEach(() => {
+    initializeTestingObjects()
+    drawHistory.reset()
+  })
+
+  test("to a visible line only, and nothing is changed", () => {
+    seedLine("a", [
+      [0, 0],
+      [300, 0]
+    ])
+    seedLine(
+      "hidden",
+      [
+        [0, 50],
+        [300, 50]
+      ],
+      1
+    )
+    const before = _.cloneDeep(getState().task.items[0].labels)
+    const view = { ...visible, hiddenCategories: [1] }
+    expect(snapMeasurePoint({ x: 150, y: 5 }, 8, view)).toEqual({
+      x: 150,
+      y: 0
+    })
+    expect(snapMeasurePoint({ x: 150, y: 47 }, 8, view)).toEqual({
+      x: 150,
+      y: 47
+    })
+    expect(snapMeasurePoint({ x: 150, y: 47 }, 8, visible)).toEqual({
+      x: 150,
+      y: 50
+    })
+    expect(
+      snapMeasurePoint({ x: 150, y: 5 }, 8, { ...visible, hideLabels: true })
+    ).toEqual({ x: 150, y: 5 })
+    expect(getState().task.items[0].labels).toEqual(before)
+    expect(drawHistory.canUndo()).toBe(false)
+  })
+
+  test("to a selected line that stays on screen while labels or its type are hidden", () => {
+    seedLine("a", [
+      [0, 0],
+      [300, 0]
+    ])
+    seedLine("b", [
+      [0, 50],
+      [300, 50]
+    ])
+    Session.dispatch(action.changeSelect({ labels: { 0: ["a"] } }))
+    const views = [
+      { ...visible, hideLabels: true },
+      { ...visible, hiddenLabelTypes: [LabelTypeName.POLYLINE_2D as string] }
+    ]
+    for (const view of views) {
+      expect(snapMeasurePoint({ x: 150, y: 5 }, 8, view)).toEqual({
+        x: 150,
+        y: 0
+      })
+      expect(findMeasuredLine({ x: 150, y: 5 }, 8, view)?.labelId).toBe("a")
+      // the line that is not selected is not drawn, so not measured
+      expect(snapMeasurePoint({ x: 150, y: 45 }, 8, view)).toEqual({
+        x: 150,
+        y: 45
+      })
+      expect(findMeasuredLine({ x: 150, y: 45 }, 8, view)).toBeNull()
+    }
+    // a hidden category hides a selected line too
+    expect(
+      snapMeasurePoint({ x: 150, y: 5 }, 8, {
+        ...visible,
+        hiddenCategories: [0]
+      })
+    ).toEqual({ x: 150, y: 5 })
+  })
+
+  test("onto a curve as drawn, never onto its control points", () => {
+    seedCurvedLine("curved")
+    // the control point (150, 0) is off the curve
+    const on = snapMeasurePoint({ x: 150, y: 1 }, 20, visible)
+    expect(on).not.toEqual({ x: 150, y: 0 })
+    expect(on.y).toBeGreaterThan(5)
+    // the curve's ends are vertices
+    expect(snapMeasurePoint({ x: 199, y: 97 }, 8, visible)).toEqual({
+      x: 200,
+      y: 100
+    })
+  })
+
+  test("in the curves-only view only the drawn curves count", () => {
+    seedCurvedLine("curved")
+    const straightPart = { x: 50, y: 3 }
+    expect(snapMeasurePoint(straightPart, 8, visible)).toEqual({ x: 50, y: 0 })
+    expect(snapMeasurePoint(straightPart, 8, visible, true)).toEqual(
+      straightPart
+    )
+    expect(snapMeasurePoint({ x: 97, y: 2 }, 8, visible, true)).toEqual({
+      x: 100,
+      y: 0
+    })
   })
 })

@@ -31,6 +31,12 @@ import {
 import { convertStateToExport } from "./export"
 import { FileStorage } from "./file_storage"
 import Logger from "./logger"
+import {
+  isEmbedProjectName,
+  isSingleFolderName,
+  isTaskId,
+  UUID_RE
+} from "./names"
 import { getExportName, now } from "./path"
 import { artifactMetresPerPx } from "../common/measure_scale"
 import { ProjectStore } from "./project_store"
@@ -66,9 +72,6 @@ interface TileBackendResponse {
 
 const DEFAULT_TILE_BACKEND_URL = "http://127.0.0.1:8787"
 const DEFAULT_TILE_BACKEND_TIMEOUT_MS = 30 * 60 * 1000
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 interface OpenEditSessionBody {
   sessionId?: string
@@ -228,7 +231,9 @@ export class Listeners {
   }
 
   /**
-   * Handles posting export
+   * Handles posting export. Anything but the project's lines has an error
+   * status: a caller that saves the answer must not take it for a project
+   * without lines.
    *
    * @param req
    * @param res
@@ -237,9 +242,26 @@ export class Listeners {
     if (this.checkInvalidGet(req, res)) {
       return
     }
+    if (
+      this.config.embed?.only === true &&
+      !isEmbedProjectName(req.query[FormField.PROJECT_NAME])
+    ) {
+      res.status(400).send("Not an edit session")
+      return
+    }
+    const projectName = this.projectNameOf(
+      req.query[FormField.PROJECT_NAME],
+      res
+    )
+    if (projectName === null) {
+      return
+    }
 
     try {
-      const projectName = req.query[FormField.PROJECT_NAME] as string
+      if (!(await this.projectStore.checkProjectName(projectName))) {
+        res.status(404).send("No such project")
+        return
+      }
       const { exportName, exportJson } = await this.buildProjectExport(
         projectName
       )
@@ -251,7 +273,7 @@ export class Listeners {
     } catch (error) {
       // TODO: Be more specific about what this error may be
       Logger.error(error as Error)
-      res.end()
+      res.status(500).send("The export failed")
     }
   }
 
@@ -266,12 +288,15 @@ export class Listeners {
       return
     }
 
+    const projectNameRaw = this.projectNameOf(
+      req.query[FormField.PROJECT_NAME],
+      res
+    )
+    if (projectNameRaw === null) {
+      return
+    }
+
     try {
-      const projectNameRaw = req.query[FormField.PROJECT_NAME]
-      if (typeof projectNameRaw !== "string" || projectNameRaw.length === 0) {
-        res.status(400).send("Missing project_name")
-        return
-      }
       const projectName = parseProjectName(projectNameRaw)
       const runName = `${now()}_${this.safePathToken(projectName)}`
       const runRoot = path.resolve(
@@ -528,6 +553,22 @@ export class Listeners {
   }
 
   /**
+   * The project name of a request. It ends up in storage paths, so anything
+   * that is not the name of one folder is answered with 400, in every mode.
+   *
+   * @param name the value from the request
+   * @param res
+   * @returns the name, or null when the request has been answered
+   */
+  private projectNameOf(name: unknown, res: Response): string | null {
+    if (!isSingleFolderName(name)) {
+      res.status(400).send("Not a project name")
+      return null
+    }
+    return name
+  }
+
+  /**
    * Handles posted project from internal data
    * Items file not required, since items can be added later
    *
@@ -641,6 +682,9 @@ export class Listeners {
     let projectName: string
     try {
       projectName = parseProjectName(req.body.projectName)
+      if (!isSingleFolderName(projectName)) {
+        throw new Error("Not a project name")
+      }
       project = await this.projectStore.loadProject(projectName)
     } catch (err) {
       Logger.error(err as Error)
@@ -673,8 +717,12 @@ export class Listeners {
       return
     }
 
+    const projectName = this.projectNameOf(req.query.name, res)
+    if (projectName === null) {
+      return
+    }
+
     try {
-      const projectName = req.query.name as string
       const savedTasks = await this.projectStore.loadTaskStates(projectName)
       const stats = getProjectStats(savedTasks)
       res.send(JSON.stringify(stats))
@@ -695,9 +743,12 @@ export class Listeners {
       return
     }
 
-    try {
-      const projectName = req.query.name as string
+    const projectName = this.projectNameOf(req.query.name, res)
+    if (projectName === null) {
+      return
+    }
 
+    try {
       const project = await this.projectStore.loadProjectInfo(projectName)
       const projectMetaData = getProjectOptions(project)
 
@@ -740,9 +791,15 @@ export class Listeners {
       return
     }
 
-    await this.projectStore.deleteProject(
-      req.query[FormField.PROJECT_NAME] as string
+    const projectName = this.projectNameOf(
+      req.query[FormField.PROJECT_NAME],
+      res
     )
+    if (projectName === null) {
+      return
+    }
+
+    await this.projectStore.deleteProject(projectName)
 
     res.sendStatus(200)
   }
@@ -758,8 +815,18 @@ export class Listeners {
       return
     }
 
-    const projectName = req.query[QueryArg.PROJECT_NAME] as string
-    const taskId = req.query[QueryArg.TASK_ID] as string
+    const projectName = this.projectNameOf(
+      req.query[QueryArg.PROJECT_NAME],
+      res
+    )
+    if (projectName === null) {
+      return
+    }
+    const taskId = req.query[QueryArg.TASK_ID]
+    if (!isTaskId(taskId)) {
+      res.status(400).send("Not a task id")
+      return
+    }
 
     try {
       const savedState = await this.projectStore.loadState(projectName, taskId)
@@ -805,6 +872,11 @@ export class Listeners {
           dataset.config.categories = state.task.config.treeCategories
         }
       } catch (error) {
+        if (isEmbedProjectName(projectName)) {
+          // (an edit session is exported to be saved over the job's lines, so
+          // a state that cannot be read is an error, not a frame without lines)
+          throw error
+        }
         Logger.info((error as Error).message)
         for (const itemToLoad of task.items) {
           const url = Object.values(itemToLoad.urls)[0]

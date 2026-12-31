@@ -1,19 +1,19 @@
-import * as fs from "fs-extra"
-
 import Logger from "./logger"
-import { getProjectDir } from "./path"
+import { isEmbedProjectName } from "./names"
 import { ProjectStore } from "./project_store"
 
 export interface EmbedProjectMeta {
   /** Project name */
   name: string
-  /** Milliseconds since epoch of last activity, undefined => never */
+  /** Milliseconds since epoch of last activity, undefined => not known */
   lastActivityMs?: number
 }
 
 /**
- * Returns the names of embed_* projects whose last activity is older than
- * the TTL. A project with no recorded activity is treated as expired.
+ * Returns the names of the edit sessions (embed_<uuid>, see names.ts) whose
+ * last activity is older than the TTL. A session whose last activity is not
+ * known is kept: it may be in use. An ordinary project whose name merely
+ * starts with embed_ is never touched.
  *
  * Pure function — exported for unit testing without a live filesystem.
  *
@@ -29,18 +29,14 @@ export function findExpiredEmbedProjects(
   const ttlMs = ttlMinutes * 60 * 1000
   const cutoff = nowMs - ttlMs
   return projects
-    .filter((p) => p.name.startsWith("embed_"))
-    .filter((p) => (p.lastActivityMs ?? 0) <= cutoff)
+    .filter((p) => isEmbedProjectName(p.name))
+    .filter((p) => p.lastActivityMs !== undefined && p.lastActivityMs <= cutoff)
     .map((p) => p.name)
 }
 
 /**
- * Resolves the directory mtime of a project as a proxy for last-activity.
- * For LOCAL storage the project directory's mtime is bumped on each disk
- * writeback. Returns 0 on failure (treated as "never active" → eligible
- * for cleanup once the TTL has fully elapsed since epoch — effectively
- * harmless for embed_* projects, since they should not exist past their
- * TTL anyway).
+ * When a session was last worked on (`ProjectStore.getLastActivityMs`), or
+ * undefined when that cannot be read: a failed lookup must not delete it.
  *
  * @param projectStore
  * @param projectName
@@ -48,19 +44,55 @@ export function findExpiredEmbedProjects(
 async function getProjectLastActivityMs(
   projectStore: ProjectStore,
   projectName: string
-): Promise<number> {
+): Promise<number | undefined> {
   try {
-    const storage = projectStore.getStorage()
-    const projectDirAbs = storage.fullDir(getProjectDir(projectName))
-    const stat = await fs.stat(projectDirAbs)
-    return stat.mtimeMs
-  } catch {
-    return 0
+    return await projectStore.getLastActivityMs(projectName)
+  } catch (err) {
+    Logger.error(err as Error)
+    return undefined
   }
 }
 
 /**
- * Starts a setInterval that periodically deletes expired embed_* projects.
+ * Deletes the edit sessions nobody worked on for the TTL.
+ *
+ * @param projectStore
+ * @param sessionTtlMinutes
+ */
+export async function cleanUpEmbedProjects(
+  projectStore: ProjectStore,
+  sessionTtlMinutes: number
+): Promise<void> {
+  try {
+    const names = (await projectStore.getExistingProjects()).filter((name) =>
+      isEmbedProjectName(name)
+    )
+    const metas: EmbedProjectMeta[] = await Promise.all(
+      names.map(async (name) => ({
+        name,
+        lastActivityMs: await getProjectLastActivityMs(projectStore, name)
+      }))
+    )
+    const expired = findExpiredEmbedProjects(
+      metas,
+      Date.now(),
+      sessionTtlMinutes
+    )
+    for (const name of expired) {
+      try {
+        await projectStore.deleteProject(name)
+        Logger.info(`embed_cleanup: deleted ${name}`)
+      } catch (err) {
+        Logger.error(err as Error)
+      }
+    }
+  } catch (err) {
+    Logger.error(err as Error)
+  }
+}
+
+/**
+ * Starts a setInterval that periodically deletes expired edit sessions.
  * Returns the timer handle so callers can cancel during shutdown.
  *
  * @param projectStore
@@ -72,39 +104,7 @@ export function startEmbedCleanup(
   cleanupIntervalMinutes: number,
   sessionTtlMinutes: number
 ): NodeJS.Timer {
-  const tick = async (): Promise<void> => {
-    try {
-      const names = await projectStore.getExistingProjects()
-      const metas: EmbedProjectMeta[] = await Promise.all(
-        names.map(async (name) => ({
-          name,
-          lastActivityMs: name.startsWith("embed_")
-            ? await getProjectLastActivityMs(projectStore, name)
-            : undefined
-        }))
-      )
-      const expired = findExpiredEmbedProjects(
-        metas,
-        Date.now(),
-        sessionTtlMinutes
-      )
-      for (const name of expired) {
-        if (!name.startsWith("embed_")) {
-          // Belt-and-braces guard. Should be unreachable.
-          continue
-        }
-        try {
-          await projectStore.deleteProject(name)
-          Logger.info(`embed_cleanup: deleted ${name}`)
-        } catch (err) {
-          Logger.error(err as Error)
-        }
-      }
-    } catch (err) {
-      Logger.error(err as Error)
-    }
-  }
   return setInterval(() => {
-    void tick()
+    void cleanUpEmbedProjects(projectStore, sessionTtlMinutes)
   }, cleanupIntervalMinutes * 60 * 1000)
 }

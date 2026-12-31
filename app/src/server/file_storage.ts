@@ -36,6 +36,22 @@ export class FileStorage extends Storage {
   }
 
   /**
+   * When the file of a key was last written
+   *
+   * @param key relative path of file
+   */
+  public async modifiedTime(key: string): Promise<number | undefined> {
+    try {
+      return (await fs.stat(this.fullFile(key))).mtimeMs
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return undefined
+      }
+      throw error
+    }
+  }
+
+  /**
    * Lists keys of files at directory specified by prefix
    *
    * @param {string} prefix: relative path of directory
@@ -99,18 +115,24 @@ export class FileStorage extends Storage {
   }
 
   /**
-   * Deletes values at the key
+   * Deletes values at the key. Refuses a key that is not strictly inside the
+   * data folder: the folder itself, or anything above or beside it.
    *
    * @param {string} key: relative path of directory
    * @param key
    */
   public async delete(key: string): Promise<void> {
     const fullDir = this.fullDir(key)
-    if (fullDir === "") {
-      // Don't delete everything
-      throw new Error("Delete failed: tried to delete home dir")
+    const inside = path.relative(this._dataDir, fullDir)
+    if (
+      inside === "" ||
+      inside === ".." ||
+      inside.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(inside)
+    ) {
+      throw new Error("Delete failed: not inside the data folder")
     }
-    return await fs.remove(this.fullDir(key))
+    return await fs.remove(fullDir)
   }
 
   /**

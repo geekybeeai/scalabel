@@ -35,6 +35,7 @@ import {
 } from "../types/state"
 import * as defaults from "./defaults"
 import { convertItemToImport } from "./import"
+import { isSingleFolderName } from "./names"
 import { ProjectStore } from "./project_store"
 import { Storage } from "./storage"
 import * as util from "./util"
@@ -60,6 +61,10 @@ export async function parseForm(
     throw Error("Please create a project name")
   } else {
     projectName = util.parseProjectName(projectName)
+  }
+  // (a project that can be created must also open and delete by its name)
+  if (!isSingleFolderName(projectName)) {
+    throw Error("Please choose a project name without / or \\")
   }
 
   const itemType = fields[FormField.ITEM_TYPE]

@@ -80,6 +80,12 @@ export interface HttpConfig {
 }
 
 export interface EmbedConfig {
+  /**
+   * Serve embedded edit sessions only: the pages and calls that list, create
+   * and delete projects are not there, and only `embed_<uuid>` projects can be
+   * read or edited.
+   */
+  only: boolean
   /** How often the cleanup task runs, in minutes */
   cleanupIntervalMinutes: number
   /** How long an embed_* project may be inactive before deletion, in minutes */

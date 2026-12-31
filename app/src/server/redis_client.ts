@@ -172,13 +172,15 @@ export class RedisClient {
 
   /**
    * This function is used to get keys with a given prefix.
-   * This is useful when deleting project.
+   * This is useful when deleting project. The prefix is taken literally: a
+   * Redis wildcard character in it only matches itself.
    *
    * @param prefix
    */
   public async getKeysWithPrefix(prefix: string): Promise<string[]> {
     const redisGetKeysWithPrefix = promisify(this.client.keys).bind(this.client)
-    return await redisGetKeysWithPrefix(prefix + "*")
+    const literal = prefix.replace(/[\\*?[\]]/g, "\\$&")
+    return await redisGetKeysWithPrefix(literal + "*")
   }
 
   /**

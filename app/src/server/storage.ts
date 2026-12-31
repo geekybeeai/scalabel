@@ -54,6 +54,12 @@ export abstract class Storage {
   public abstract hasKey(key: string): Promise<boolean>
 
   /**
+   * When the value at a key was last written, in ms since epoch. Undefined when
+   * there is no such key; any other failure throws.
+   */
+  public abstract modifiedTime(key: string): Promise<number | undefined>
+
+  /**
    * Lists keys in storage
    *
    * @param {string} prefix: relative path of directory

@@ -31,6 +31,7 @@ export const serverConfig: ServerConfig = {
     port: 8080
   },
   embed: {
+    only: false,
     cleanupIntervalMinutes: 60,
     sessionTtlMinutes: 1440
   }

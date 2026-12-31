@@ -1,6 +1,6 @@
 /**
- * The measure tool's line pick: the visible line nearest a click, and its
- * length along the line.
+ * The measure tool's picks: the visible line nearest a click with its length
+ * along the line, and the point of a line a click or the cursor snaps to.
  *
  * Scans every visible polyline as the straighten and cut tools do, so thin
  * lines are easy to hit without depending on the control-canvas hit test.
@@ -16,7 +16,9 @@ import {
   distanceToPolyline,
   flattenPath,
   MeasurePt,
-  polylineLength
+  polylineLength,
+  SnapLine,
+  snapToLines
 } from "./measure_geometry"
 import { CutVisibilityFilter } from "./polyline_cut"
 
@@ -89,6 +91,62 @@ export function currentMeasuredLine(): MeasuredLine | null {
   return picked === null ? null : measuredLineNow(picked.labelId)
 }
 
+/** A line on screen, as the measure tool reads it. */
+interface VisibleLine {
+  /** the label */
+  labelId: IdType
+  /** its stored path points */
+  stored: PathPoint2DType[]
+  /** whether its shape is closed */
+  closed: boolean
+}
+
+/**
+ * The lines on screen: polylines and polygons whose type and category are not
+ * hidden. As the canvas draws them (`Label2DList.isDisplayed`), a selected line
+ * stays on screen when the labels or its type are hidden.
+ *
+ * @param visibility the viewer's visibility filter
+ */
+function visibleLines(visibility?: CutVisibilityFilter): VisibleLine[] {
+  const state = getState()
+  const itemIndex = state.user.select.item
+  const item = state.task.items[itemIndex]
+  if (item === undefined) {
+    return []
+  }
+  const selected = state.user.select.labels[itemIndex] ?? []
+  const lines: VisibleLine[] = []
+  for (const labelId of Object.keys(item.labels)) {
+    const label = item.labels[labelId]
+    if (
+      label.type !== LabelTypeName.POLYLINE_2D &&
+      label.type !== LabelTypeName.POLYGON_2D
+    ) {
+      continue
+    }
+    if (
+      visibility !== undefined &&
+      (visibility.hideLabels ||
+        visibility.hiddenLabelTypes.includes(label.type)) &&
+      !selected.includes(labelId)
+    ) {
+      continue
+    }
+    if (visibility?.hiddenCategories.includes(label.category[0]) === true) {
+      continue
+    }
+    const stored = getShapes(state, itemIndex, labelId) as PathPoint2DType[]
+    if (stored.length < 2) {
+      continue
+    }
+    const closed =
+      label.type === LabelTypeName.POLYGON_2D || label.closed === true
+    lines.push({ labelId, stored, closed })
+  }
+  return lines
+}
+
 /**
  * The visible line nearest the click, within `radius`, with its length.
  *
@@ -107,37 +165,9 @@ export function findMeasuredLine(
   visibility?: CutVisibilityFilter,
   curvesOnly: boolean = false
 ): MeasuredLine | null {
-  if (visibility?.hideLabels === true) {
-    return null
-  }
-  const state = getState()
-  const itemIndex = state.user.select.item
-  const item = state.task.items[itemIndex]
-  if (item === undefined) {
-    return null
-  }
   let best: MeasuredLine | null = null
   let bestDistance = radius
-  for (const labelId of Object.keys(item.labels)) {
-    const label = item.labels[labelId]
-    if (
-      label.type !== LabelTypeName.POLYLINE_2D &&
-      label.type !== LabelTypeName.POLYGON_2D
-    ) {
-      continue
-    }
-    if (visibility?.hiddenLabelTypes.includes(label.type) === true) {
-      continue
-    }
-    if (visibility?.hiddenCategories.includes(label.category[0]) === true) {
-      continue
-    }
-    const stored = getShapes(state, itemIndex, labelId) as PathPoint2DType[]
-    if (stored.length < 2) {
-      continue
-    }
-    const closed =
-      label.type === LabelTypeName.POLYGON_2D || label.closed === true
+  for (const { labelId, stored, closed } of visibleLines(visibility)) {
     const path = flattenPath(stored, closed)
     const d = curvesOnly
       ? Math.min(
@@ -153,4 +183,68 @@ export function findMeasuredLine(
     }
   }
   return best
+}
+
+/**
+ * Whether a point is within `radius` of the box around a path's points. Curves
+ * stay inside the box of their control points, so a line this turns down has
+ * nothing that close.
+ *
+ * @param stored the stored path points
+ * @param p the point
+ * @param radius the distance
+ */
+function nearBox(
+  stored: readonly PathPoint2DType[],
+  p: MeasurePt,
+  radius: number
+): boolean {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const { x, y } of stored) {
+    left = Math.min(left, x)
+    right = Math.max(right, x)
+    top = Math.min(top, y)
+    bottom = Math.max(bottom, y)
+  }
+  return (
+    p.x >= left - radius &&
+    p.x <= right + radius &&
+    p.y >= top - radius &&
+    p.y <= bottom + radius
+  )
+}
+
+/**
+ * Where a point of the two-point distance lands: on the nearest visible line,
+ * preferring that line's vertex or end, when it is within `radius`; else where
+ * it was put. The distance between two snapped points is then the lines' own,
+ * not the clicks'.
+ *
+ * @param p the click or the cursor (image frame)
+ * @param radius longest move (image px)
+ * @param visibility the viewer's visibility filter; hidden lines are skipped
+ * @param curvesOnly the curves-only view: only the drawn curve pieces count
+ */
+export function snapMeasurePoint(
+  p: MeasurePt,
+  radius: number,
+  visibility?: CutVisibilityFilter,
+  curvesOnly: boolean = false
+): MeasurePt {
+  const lines: SnapLine[] = []
+  for (const { stored, closed } of visibleLines(visibility)) {
+    if (!nearBox(stored, p, radius)) {
+      continue
+    }
+    const pieces = curvesOnly
+      ? curvePieces(stored, closed)
+      : [flattenPath(stored, closed)]
+    const vertices = curvesOnly
+      ? pieces
+          .map((piece) => piece[0])
+          .concat(pieces.map((piece) => piece[piece.length - 1]))
+      : stored.filter(({ pointType }) => pointType === PathPointType.LINE)
+    lines.push({ pieces, vertices })
+  }
+  return snapToLines(p, lines, radius)
 }
