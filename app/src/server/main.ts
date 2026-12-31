@@ -20,6 +20,7 @@ import { ProjectStore } from "./project_store"
 import { RedisCache } from "./redis_cache"
 import { RedisClient } from "./redis_client"
 import { RedisPubSub } from "./redis_pub_sub"
+import { keepServingAfterRejections } from "./rejections"
 import { registerRoutes } from "./routes"
 import { Storage } from "./storage"
 import { UserManager } from "./user_manager"
@@ -177,6 +178,8 @@ async function checkLegacyProjectFolders(storage: Storage): Promise<void> {
  * Main function for backend server
  */
 async function main(): Promise<void> {
+  keepServingAfterRejections()
+
   // Initialize config
   const config = await readConfig()
 

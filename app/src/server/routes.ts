@@ -6,6 +6,7 @@ import Callback from "./controller/callback"
 import { correctionGateHandler } from "./correction_gate"
 import { Listeners } from "./listeners"
 import auth from "./middleware/cognitoAuth"
+import { asyncHandler } from "./middleware/asyncHandler"
 import errorHandler from "./middleware/errorHandler"
 import { multipartFormData as formDataMiddleware } from "./middleware/multipart"
 import { getAbsSrcPath, HTML_DIRS } from "./path"
@@ -40,18 +41,18 @@ function registerEditSessionRoutes(
   app.get(
     Endpoint.EXPORT,
     authMiddleWare,
-    listeners.getExportHandler.bind(listeners)
+    asyncHandler(listeners.getExportHandler.bind(listeners))
   )
   app.post(
     Endpoint.OPEN_EDIT_SESSION,
     authMiddleWare,
     express.json({ limit: EDIT_SESSION_BODY_LIMIT }),
-    listeners.openEditSessionHandler.bind(listeners)
+    asyncHandler(listeners.openEditSessionHandler.bind(listeners))
   )
   app.post(
     Endpoint.CLOSE_EDIT_SESSION,
     authMiddleWare,
-    listeners.closeEditSessionHandler.bind(listeners)
+    asyncHandler(listeners.closeEditSessionHandler.bind(listeners))
   )
 }
 
@@ -104,51 +105,51 @@ function registerProjectRoutes(
   app.get(
     Endpoint.GET_PROJECT_NAMES,
     authMiddleWare,
-    listeners.projectNameHandler.bind(listeners)
+    asyncHandler(listeners.projectNameHandler.bind(listeners))
   )
   app.get(
     Endpoint.TILE_EXPORT,
     authMiddleWare,
-    listeners.getTileDataHandler.bind(listeners)
+    asyncHandler(listeners.getTileDataHandler.bind(listeners))
   )
   app.get(
     Endpoint.STATS,
     authMiddleWare,
-    listeners.statsHandler.bind(listeners)
+    asyncHandler(listeners.statsHandler.bind(listeners))
   )
   app.get(
     Endpoint.DASHBOARD,
     authMiddleWare,
-    listeners.dashboardHandler.bind(listeners)
+    asyncHandler(listeners.dashboardHandler.bind(listeners))
   )
   app.get(
     Endpoint.GET_TASK_METADATA,
     authMiddleWare,
-    listeners.taskMetaDataHandler.bind(listeners)
+    asyncHandler(listeners.taskMetaDataHandler.bind(listeners))
   )
   app.get(
     Endpoint.DELETE_PROJECT,
     authMiddleWare,
-    listeners.deleteProjectHandler.bind(listeners)
+    asyncHandler(listeners.deleteProjectHandler.bind(listeners))
   )
 
   app.post(
     Endpoint.POST_PROJECT,
     authMiddleWare,
     formDataMiddleware,
-    listeners.postProjectHandler.bind(listeners)
+    asyncHandler(listeners.postProjectHandler.bind(listeners))
   )
   app.post(
     Endpoint.POST_PROJECT_INTERNAL,
     authMiddleWare,
     express.json(),
-    listeners.postProjectInternalHandler.bind(listeners)
+    asyncHandler(listeners.postProjectInternalHandler.bind(listeners))
   )
   app.post(
     Endpoint.POST_TASKS,
     authMiddleWare,
     express.json(),
-    listeners.postTasksHandler.bind(listeners)
+    asyncHandler(listeners.postTasksHandler.bind(listeners))
   )
 }
 

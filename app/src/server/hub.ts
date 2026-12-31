@@ -129,7 +129,11 @@ export class Hub {
     })
 
     socket.on(EventName.DISCONNECT, async () => {
-      await this.userManager.deregisterUser(socket.id)
+      try {
+        await this.userManager.deregisterUser(socket.id)
+      } catch (error) {
+        Logger.error(error as Error)
+      }
     })
   }
 

@@ -172,7 +172,10 @@ export class ProjectStore {
     const waiting = await this.redisStore.getKeysWithPrefix(
       path.getProjectKeyPrefix(projectName)
     )
-    if (waiting.some((key) => path.checkRedisReminderKey(key))) {
+    if (
+      waiting.some((key) => path.checkRedisReminderKey(key)) ||
+      this.redisStore.hasFailedWriteback(path.getProjectKeyPrefix(projectName))
+    ) {
       return Date.now()
     }
     const keys = [path.getProjectKey(projectName)]

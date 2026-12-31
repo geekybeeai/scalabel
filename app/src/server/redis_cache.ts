@@ -2,6 +2,7 @@ import { promisify } from "util"
 
 import { RedisConfig } from "../types/config"
 import Logger from "./logger"
+import { toError } from "./middleware/asyncHandler"
 import * as path from "./path"
 import { RedisClient } from "./redis_client"
 import { Storage } from "./storage"
@@ -29,6 +30,8 @@ export class RedisCache {
   protected writebackCount: number
   /** storage to write back to */
   protected storage: Storage
+  /** failed writes whose reminder Redis did not take: tried again from here */
+  private readonly retries: Map<string, ReturnType<typeof setTimeout>>
 
   /**
    * Create new store
@@ -42,6 +45,7 @@ export class RedisCache {
     this.writebackCount = config.writebackCount
     this.storage = storage
     this.client = client
+    this.retries = new Map()
     this.client.config("SET", "notify-keyspace-events", "Ex")
 
     // Subscribe to reminder expirations for saving
@@ -108,11 +112,22 @@ export class RedisCache {
   }
 
   /**
+   * Whether a value under the prefix waits to be written with no reminder in
+   * Redis that says so
+   *
+   * @param prefix
+   */
+  public hasFailedWriteback(prefix: string): boolean {
+    return [...this.retries.keys()].some((key) => key.startsWith(prefix))
+  }
+
+  /**
    * Wrapper for del
    *
    * @param key
    */
   public async del(key: string): Promise<void> {
+    this.stopRetry(key)
     await this.client.del(key)
   }
 
@@ -176,12 +191,10 @@ export class RedisCache {
       if (this.writebackCount > 0 && counter >= this.writebackCount) {
         // When the writing counter is greater than cacheLimit,
         // write back to storage
-        this.writeback(key, value)
-          .then(
-            () => {},
-            () => {}
-          )
-          .catch(() => {})
+        this.writeback(key, value).catch((reason: unknown) => {
+          // (the reminder set below has it written again)
+          this.logFailedWriteback(key, reason)
+        })
         counter = 0
       }
       args.push([reminderKey, counter.toString(), this.writebackTime])
@@ -191,8 +204,62 @@ export class RedisCache {
   }
 
   /**
+   * Log a value that did not get to storage
+   *
+   * @param key
+   * @param reason
+   */
+  private logFailedWriteback(key: string, reason: unknown): void {
+    Logger.error(
+      new Error(`Failed to write back ${key}: ${toError(reason).message}`)
+    )
+  }
+
+  /**
+   * Have a failed write tried again after writebackTime: by a new reminder, or
+   * by this process when Redis does not take one (it refuses every write when
+   * the disk is full, which can be why this write failed)
+   *
+   * @param key
+   */
+  private async retryWriteback(key: string): Promise<void> {
+    const reminderKey = path.getRedisReminderKey(key)
+    const waitMs = this.writebackTime * 1000
+    try {
+      await this.client.psetex(reminderKey, waitMs, "0")
+      this.stopRetry(key)
+    } catch (error) {
+      Logger.error(
+        new Error(`No reminder for ${key}: ${toError(error).message}`)
+      )
+      this.stopRetry(key)
+      const timer = setTimeout(() => {
+        // (it handles its own failures)
+        void this.processExpiredKey(reminderKey)
+      }, waitMs)
+      this.retries.set(key, timer)
+    }
+  }
+
+  /**
+   * Forget the retry of a key, if it has one
+   *
+   * @param key
+   */
+  private stopRetry(key: string): void {
+    const timer = this.retries.get(key)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.retries.delete(key)
+    }
+  }
+
+  /**
    * Check that the key is from a reminder expiring
    * Not from a normal key or meta key expiring
+   * The reminder is gone by then, so when the value cannot be written it is set
+   * again: the write is tried once more after writebackTime, and until then the
+   * edits still count as waiting
    *
    * @param reminderKey
    */
@@ -201,11 +268,17 @@ export class RedisCache {
       return
     }
     const baseKey = path.getRedisBaseKey(reminderKey)
-    const value = await this.get(baseKey, false)
-    if (value === null) {
-      Logger.info(`Failed to get expired key ${baseKey}`)
-      return
+    try {
+      const value = await this.get(baseKey, false)
+      if (value === null) {
+        Logger.info(`Failed to get expired key ${baseKey}`)
+      } else {
+        await this.writeback(baseKey, value)
+      }
+      this.stopRetry(baseKey)
+    } catch (error) {
+      this.logFailedWriteback(baseKey, error)
+      await this.retryWriteback(baseKey)
     }
-    await this.writeback(baseKey, value)
   }
 }

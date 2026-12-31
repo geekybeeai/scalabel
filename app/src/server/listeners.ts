@@ -31,6 +31,7 @@ import {
 import { convertStateToExport } from "./export"
 import { FileStorage } from "./file_storage"
 import Logger from "./logger"
+import { toError } from "./middleware/asyncHandler"
 import {
   isEmbedProjectName,
   isSingleFolderName,
@@ -345,15 +346,11 @@ export class Listeners {
 
       res.download(zipPath, path.basename(zipPath), (err) => {
         if (err !== undefined && err !== null) {
-          Logger.error(err)
-          if (!res.headersSent) {
-            res.status(500).send(filterXSS(err.message))
-          }
+          this.failedResponse(res, err)
         }
       })
     } catch (error) {
-      Logger.error(error as Error)
-      res.status(500).send(filterXSS((error as Error).message))
+      this.failedResponse(res, error)
     }
   }
 
@@ -446,8 +443,7 @@ export class Listeners {
           `&task_index=0&embedded=1`
       })
     } catch (err) {
-      Logger.error(err as Error)
-      res.status(500).send(filterXSS((err as Error).message))
+      this.failedResponse(res, err)
     }
   }
 
@@ -489,8 +485,21 @@ export class Listeners {
       await this.projectStore.deleteProject(projectName)
       res.status(204).end()
     } catch (err) {
-      Logger.error(err as Error)
-      res.status(500).send(filterXSS((err as Error).message))
+      this.failedResponse(res, err)
+    }
+  }
+
+  /**
+   * Log an error and answer 500 without its text, which can hold paths of the
+   * server
+   *
+   * @param res
+   * @param reason
+   */
+  private failedResponse(res: Response, reason: unknown): void {
+    Logger.error(toError(reason))
+    if (!res.headersSent) {
+      res.status(500).send("Something went wrong")
     }
   }
 
@@ -727,8 +736,7 @@ export class Listeners {
       const stats = getProjectStats(savedTasks)
       res.send(JSON.stringify(stats))
     } catch (err) {
-      Logger.error(err as Error)
-      res.send(filterXSS((err as Error).message))
+      this.failedResponse(res, err)
     }
   }
 
@@ -772,8 +780,7 @@ export class Listeners {
 
       res.send(JSON.stringify(contents))
     } catch (err) {
-      Logger.error(err as Error)
-      res.send(filterXSS((err as Error).message))
+      this.failedResponse(res, err)
     }
   }
 
